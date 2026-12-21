@@ -1,0 +1,15 @@
+# Netlify builds the console from this file, so no settings are needed in the dashboard.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # The API the console talks to (public address, not a secret). Change it for production.
+  VITE_API_BASE_URL = "https://20-106-252-207.sslip.io"
+
+# Every page address (/users, /inbox, ...) loads the app, so refreshing a page doesn't 404.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

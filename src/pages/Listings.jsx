@@ -1,152 +1,127 @@
-import { useMemo, useState } from 'react';
-import { useStore } from '../data/store.jsx';
-import DataTable from '../components/DataTable.jsx';
-import Icon from '../components/Icon.jsx';
-import { Badge, Button, Details, Drawer, Field, PageHeader, Panel, Person, SearchField, Select, Tabs, Toolbar } from '../components/ui.jsx';
-import { ago, date, money, num } from '../lib/format.js';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { listings } from '../api/admin.js';
+import { Band, Button, Chips, Confirm, Empty, ErrorNote, Pager, Skeleton, Tag, label, useToast } from '../components/ui.jsx';
+import { date, kobo } from '../lib/format.js';
+import { useLoad } from '../lib/useLoad.js';
 
-const TYPES = { vehicle: ['Vehicle', 'car'], part: ['Part', 'cog'], service: ['Mechanic service', 'wrench'], insurance: ['Insurance product', 'umbrella'] };
-const TAB_STATUSES = { review: ['pending'], live: ['active', 'reserved', 'sold'], removed: ['suspended', 'rejected'] };
+const TYPE = { vehicle: 'Car', part: 'Part', mechanic_service: 'Mechanic service', insurance_product: 'Insurance' };
+const STATUSES = ['live', 'pending', 'suspended', 'rejected', 'sold'];
+const PAGE = 20;
 
 export default function Listings() {
-  const { listings, userById, setListingStatus, toast } = useStore();
-  const [tab, setTab] = useState('review');
-  const [type, setType] = useState('all');
-  const [query, setQuery] = useState('');
-  const [openId, setOpenId] = useState(null);
-  const [note, setNote] = useState('');
-
-  const rows = useMemo(() => {
-    const q = query.toLowerCase();
-    return listings.filter(
-      (l) => TAB_STATUSES[tab].includes(l.status) && (type === 'all' || l.type === type) && (!q || `${l.title} ${l.id} ${userById(l.sellerId)?.businessName ?? ''}`.toLowerCase().includes(q)),
-    );
-  }, [listings, tab, type, query, userById]);
-
-  const count = (t) => listings.filter((l) => TAB_STATUSES[t].includes(l.status)).length;
-  const open = listings.find((l) => l.id === openId);
-  const seller = open && userById(open.sellerId);
-
-  const act = (status, message, tone) => {
-    setListingStatus(open.id, status, note.trim() || undefined);
-    toast(message, tone);
-    setNote('');
-    setOpenId(null);
-  };
-
-  const columns = [
-    {
-      key: 'title',
-      header: 'Listing',
-      render: (l) => (
-        <span className="cell-title">
-          <span className="type-icon"><Icon name={TYPES[l.type][1]} size={16} /></span>
-          <span>
-            <strong>{l.title}</strong>
-            <small>{l.id}</small>
-          </span>
-        </span>
-      ),
-      sort: (l) => l.title,
-    },
-    { key: 'seller', header: 'Seller', render: (l) => <Person user={userById(l.sellerId)} /> },
-    { key: 'price', header: 'Price', align: 'right', render: (l) => <span className="num">{money(l.price)}</span>, sort: (l) => l.price },
-    tab === 'review'
-      ? { key: 'signal', header: 'Signals', render: (l) => (l.autoCheck ? <span className="flag-text"><Icon name="alert" size={14} /> {l.autoCheck}</span> : <span className="muted">None</span>) }
-      : { key: 'perf', header: 'Views / inquiries', align: 'right', render: (l) => <span className="num">{num(l.views)} / {l.inquiries}</span>, sort: (l) => l.views },
-    { key: 'status', header: 'Status', render: (l) => <Badge status={l.status} /> },
-    { key: 'created', header: 'Created', render: (l) => ago(l.createdAt), sort: (l) => l.createdAt },
-  ];
-
+  const toast = useToast();
+  const [status, setStatus] = useState('live');
+  const [flagged, setFlagged] = useState(false);
+  const [page, setPage] = useState(1);
+  const [takeDown, setTakeDown] = useState(null);
+  useEffect(() => setPage(1), [status, flagged]);
+  const { data, error, loading, reload } = useLoad(
+    () => listings.list({ status, flagged: flagged || undefined, page, page_size: PAGE }),
+    [status, flagged, page],
+  );
+  const counts = data?.counts || {};
   return (
-    <div className="stack">
-      <PageHeader title="Listing review" description="Vehicles, parts, services and insurance products go live after passing automated checks and your review." />
-      <Panel flush>
-        <Toolbar>
-          <Tabs
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'review', label: 'To review', count: count('review') },
-              { value: 'live', label: 'Live', count: count('live') },
-              { value: 'removed', label: 'Suspended or rejected', count: count('removed') },
-            ]}
+    <>
+      <Band
+        title="Listings"
+        sub="Every car, part, service and insurance product. New ones are reviewed in the inbox."
+      />
+      <div className="page">
+        <div className="spread">
+          <Chips
+            label="Status"
+            value={status}
+            onChange={setStatus}
+            items={STATUSES.map((s) => ({ value: s, label: label(s), count: counts[s] ?? null }))}
           />
-          <div className="toolbar__right">
-            <Select label="Type" value={type} onChange={setType} options={[{ value: 'all', label: 'All types' }, ...Object.entries(TYPES).map(([value, [label]]) => ({ value, label }))]} />
-            <SearchField value={query} onChange={setQuery} placeholder="Search listings" />
-          </div>
-        </Toolbar>
-        <DataTable columns={columns} rows={rows} onRowClick={(l) => setOpenId(l.id)} activeId={openId} empty={{ title: 'No listings here', body: 'Try another type or clear the search.' }} />
-      </Panel>
-
-      <Drawer
-        open={!!open}
-        onClose={() => setOpenId(null)}
-        title={open?.title}
-        subtitle={open && `${open.id}, ${TYPES[open.type][0]}`}
-        footer={
-          open && (
+          <label className="check">
+            <input type="checkbox" checked={flagged} onChange={(e) => setFlagged(e.target.checked)} />
+            Only possible fraud
+          </label>
+        </div>
+        <div className="pane">
+          {error && <div style={{ padding: 16 }}><ErrorNote error={error} onRetry={reload} /></div>}
+          {loading && !data ? (
+            <Skeleton rows={8} height={34} />
+          ) : data?.items.length === 0 ? (
+            <Empty icon="tag" title={`No ${label(status).toLowerCase()} listings`}>
+              {flagged ? 'None of them were flagged by the fraud checks.' : 'Try another status.'}
+            </Empty>
+          ) : data ? (
             <>
-              {open.status === 'pending' && (
-                <>
-                  <Button variant="ghost" onClick={() => act('rejected', 'Listing rejected. The seller has been notified.', 'warn')}>Reject</Button>
-                  <Button variant="primary" icon="check" onClick={() => act('active', 'Listing approved and now live.')}>Approve and publish</Button>
-                </>
-              )}
-              {['active', 'reserved', 'sold'].includes(open.status) && (
-                <Button variant="danger" onClick={() => act('suspended', 'Listing suspended and hidden from search.', 'warn')}>Suspend listing</Button>
-              )}
-              {['suspended', 'rejected'].includes(open.status) && (
-                <Button variant="primary" onClick={() => act('active', 'Listing reinstated.')}>Reinstate listing</Button>
-              )}
-            </>
-          )
-        }
-      >
-        {open && (
-          <>
-            {open.autoCheck && (
-              <div className="callout callout--warn">
-                <Icon name="alert" size={18} />
-                <div>
-                  <strong>Fraud signal</strong>
-                  <p>{open.autoCheck}</p>
-                </div>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Listing</th>
+                      <th>Seller</th>
+                      <th className="num">Price</th>
+                      <th>Posted</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.items.map((l) => (
+                      <tr key={l.id}>
+                        <td>
+                          <div className="row" style={{ flexWrap: 'nowrap' }}>
+                            {l.images?.[0] ? (
+                              <img src={l.images[0].url} alt="" width="52" height="40" style={{ objectFit: 'cover', borderRadius: 8, flex: 'none', background: 'var(--ground-deep)' }} loading="lazy" />
+                            ) : null}
+                            <div>
+                              <div className="cell-main">{l.title}</div>
+                              <div className="cell-sub">
+                                {TYPE[l.type] || label(l.type)} · {l.ref}
+                                {l.city ? ` · ${l.city}` : ''}
+                              </div>
+                              {l.fraud_signals?.length > 0 && <Tag tone="danger">Possible fraud</Tag>}
+                              {l.rejection_reason && <div className="cell-sub">Reason: {l.rejection_reason}</div>}
+                            </div>
+                          </div>
+                        </td>
+                        <td>{l.seller ? <Link to={`/users/${l.seller.id}`}>{l.seller.name}</Link> : '—'}</td>
+                        <td className="num">{l.price_minor != null ? kobo(l.price_minor) : '—'}</td>
+                        <td className="cell-sub">{date(l.created_at)}</td>
+                        <td className="num">
+                          {l.status === 'live' && (
+                            <Button size="sm" variant="danger" onClick={() => setTakeDown(l)}>
+                              Take down
+                            </Button>
+                          )}
+                          {l.status === 'pending' && (
+                            <Link className="btn btn-sm btn-quiet" to="/inbox?type=listing">
+                              Review in inbox
+                            </Link>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            )}
-            <div className="price-line">
-              <span className="num">{money(open.price)}</span>
-              <Badge status={open.status} />
-            </div>
-            <div className="photo-strip" aria-label={`${open.photos} photos`}>
-              {Array.from({ length: Math.min(open.photos, 4) }, (_, i) => (
-                <span key={i} className="photo-strip__ph">
-                  <Icon name={TYPES[open.type][1]} size={22} />
-                </span>
-              ))}
-              {open.photos > 4 && <span className="photo-strip__more">+{open.photos - 4}</span>}
-            </div>
-            <h3 className="drawer__section">Details</h3>
-            <Details items={[...Object.entries(open.meta), ['Created', date(open.createdAt)], open.status !== 'pending' && ['Views', num(open.views)], open.status !== 'pending' && ['Inquiries', open.inquiries], open.moderationNote && ['Moderation note', open.moderationNote]]} />
-            <h3 className="drawer__section">Seller</h3>
-            <div className="seller-row">
-              <Person user={seller} />
-              <Badge status={seller.kycStatus} />
-            </div>
-            {seller.rating && (
-              <p className="muted small">
-                {seller.rating} average from {seller.reviewCount} reviews
-              </p>
-            )}
-            <div className="reject-box">
-              <Field label="Note to seller (optional)" hint="Included in the notification when you approve, reject or suspend.">
-                <textarea className="input" rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Please upload clear photos of the VIN plate" />
-              </Field>
-            </div>
-          </>
-        )}
-      </Drawer>
-    </div>
+              <Pager page={page} pageSize={PAGE} total={data.total} onPage={setPage} />
+            </>
+          ) : null}
+        </div>
+      </div>
+      <Confirm
+        open={Boolean(takeDown)}
+        title={`Take down “${takeDown?.title}”?`}
+        confirmLabel="Take down"
+        tone="danger"
+        reason
+        reasonRequired
+        reasonLabel="Reason (the seller will see this)"
+        onClose={() => setTakeDown(null)}
+        onConfirm={async (reason) => {
+          await listings.suspend(takeDown.id, reason);
+          toast('Listing taken down. The seller was told why.');
+          reload();
+        }}
+      >
+        It disappears from the app straight away.
+      </Confirm>
+    </>
   );
 }

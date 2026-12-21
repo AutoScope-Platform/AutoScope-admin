@@ -1,209 +1,277 @@
-import { useEffect, useRef } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Icon from './Icon.jsx';
+import { useTheme } from '../lib/theme.js';
 import { cx, initials } from '../lib/format.js';
 
-/* ---------- Status badges ---------- */
-const TONE = {
-  ok: ['approved', 'active', 'completed', 'delivered', 'released', 'paid', 'resolved', 'sent', 'passed'],
-  warn: ['pending', 'held', 'scheduled', 'investigating', 'in progress', 'processing', 'reserved', 'quote sent', 'en route', 'in transit', 'awaiting insurer', 'flagged', 'open', 'requested', 'confirmed', 'quote requested', 'offer accepted', 'in escrow', 'shipped', 'draft', 'high'],
-  bad: ['rejected', 'suspended', 'cancelled', 'declined', 'removed', 'on hold', 'searching'],
-};
-const LABEL = { not_required: 'Not required', 'n/a': 'n/a' };
-
-export function toneOf(status) {
-  for (const [tone, list] of Object.entries(TONE)) if (list.includes(status)) return tone;
-  return 'neutral';
-}
-
-export function Badge({ status, children, tone }) {
-  const t = tone || toneOf(status);
-  const text = children ?? LABEL[status] ?? status.charAt(0).toUpperCase() + status.slice(1);
-  return <span className={`badge badge--${t}`}>{text}</span>;
-}
-
-/* ---------- Buttons ---------- */
-export function Button({ variant = 'default', size, icon, children, className, ...rest }) {
+export function Button({ variant = 'secondary', size, icon, busy, children, className, ...rest }) {
   return (
-    <button type="button" className={cx('btn', `btn--${variant}`, size && `btn--${size}`, className)} {...rest}>
-      {icon && <Icon name={icon} size={16} />}
-      {children}
+    <button
+      type="button"
+      className={cx('btn', `btn-${variant}`, size === 'sm' && 'btn-sm', !children && 'btn-icon', className)}
+      disabled={busy || rest.disabled}
+      aria-busy={busy || undefined}
+      {...rest}
+    >
+      {busy ? (
+        <span className="dots" aria-label="Working">
+          <i />
+          <i />
+          <i />
+        </span>
+      ) : (
+        <>
+          {icon && <Icon name={icon} size={size === 'sm' ? 16 : 18} />}
+          {children}
+        </>
+      )}
     </button>
-  );
-}
-
-/* ---------- Layout pieces ---------- */
-export function PageHeader({ title, description, actions }) {
-  return (
-    <header className="page-header">
-      <div>
-        <h1>{title}</h1>
-        {description && <p>{description}</p>}
-      </div>
-      {actions && <div className="page-header__actions">{actions}</div>}
-    </header>
-  );
-}
-
-export function Panel({ title, description, actions, children, className, flush }) {
-  return (
-    <section className={cx('panel', flush && 'panel--flush', className)}>
-      {(title || actions) && (
-        <div className="panel__head">
-          <div>
-            {title && <h2>{title}</h2>}
-            {description && <p>{description}</p>}
-          </div>
-          {actions}
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-
-export function Avatar({ name, size = 32 }) {
-  // Stable hue from the name so each person keeps their colour
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return (
-    <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.38, background: `hsl(${h} 32% 88%)`, color: `hsl(${h} 45% 28%)` }}>
-      {initials(name)}
-    </span>
-  );
-}
-
-export function Person({ user, sub }) {
-  if (!user) return <span className="muted">Unknown</span>;
-  return (
-    <span className="person">
-      <Avatar name={user.businessName || user.name} size={30} />
-      <span className="person__text">
-        <span className="person__name">{user.businessName || user.name}</span>
-        <span className="person__sub">{sub ?? (user.businessName ? user.name : user.city)}</span>
-      </span>
-    </span>
-  );
-}
-
-/* ---------- Inputs ---------- */
-export function SearchField({ value, onChange, placeholder = 'Search' }) {
-  return (
-    <label className="search">
-      <Icon name="search" size={16} />
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={placeholder} />
-      {value && (
-        <button type="button" onClick={() => onChange('')} aria-label="Clear search">
-          <Icon name="x" size={14} />
-        </button>
-      )}
-    </label>
-  );
-}
-
-export function Select({ value, onChange, options, label }) {
-  return (
-    <label className="select">
-      <span className="sr-only">{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-export function Tabs({ value, onChange, options }) {
-  return (
-    <div className="tabs" role="tablist">
-      {options.map((o) => (
-        <button key={o.value} type="button" role="tab" aria-selected={value === o.value} className={cx('tabs__tab', value === o.value && 'is-active')} onClick={() => onChange(o.value)}>
-          {o.label}
-          {o.count != null && <span className="tabs__count">{o.count}</span>}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export function Toolbar({ children }) {
-  return <div className="toolbar">{children}</div>;
-}
-
-/* ---------- Side drawer for record details ---------- */
-export function Drawer({ open, onClose, title, subtitle, children, footer }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', onKey);
-    ref.current?.focus();
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-  if (!open) return null;
-  return (
-    <div className="drawer-wrap">
-      <div className="drawer-scrim" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={ref}>
-        <header className="drawer__head">
-          <div>
-            <h2>{title}</h2>
-            {subtitle && <p>{subtitle}</p>}
-          </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
-            <Icon name="x" />
-          </button>
-        </header>
-        <div className="drawer__body">{children}</div>
-        {footer && <footer className="drawer__foot">{footer}</footer>}
-      </aside>
-    </div>
-  );
-}
-
-export function Details({ items }) {
-  return (
-    <dl className="details">
-      {items.filter(Boolean).map(([k, v]) => (
-        <div key={k}>
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 
 export function Field({ label, hint, children }) {
   return (
     <label className="field">
-      <span className="field__label">{label}</span>
+      <span>{label}</span>
       {children}
-      {hint && <span className="field__hint">{hint}</span>}
+      {hint && <small className="faint">{hint}</small>}
     </label>
   );
 }
 
-export function Empty({ title, children }) {
+const TONES = {
+  pending: 'warning', incomplete: 'plain', approved: 'success', rejected: 'danger', live: 'success',
+  suspended: 'danger', removed: 'danger', sold: 'brand', reserved: 'brand', active: 'success',
+  open: 'warning', investigating: 'brand', resolved: 'success', dismissed: 'plain', actioned: 'success',
+  scheduled: 'brand', sent: 'success', cancelled: 'plain', on_hold: 'warning', paid: 'success', failed: 'danger',
+  passed: 'success', flagged: 'danger', high: 'danger', normal: 'plain', held: 'brand', frozen: 'warning',
+  released: 'success', refunded: 'plain', none: 'plain', completed: 'success', declined: 'danger',
+  not_required: 'plain', not_submitted: 'plain',
+};
+
+export const label = (value) => (value ? String(value).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : '');
+
+export function Tag({ tone, children, value }) {
+  const t = tone || TONES[value] || 'plain';
+  return <span className={cx('tag', t)}>{children ?? label(value)}</span>;
+}
+
+export function Avatar({ name, size }) {
+  return <span className={cx('avatar', size === 'lg' && 'lg')} aria-hidden>{initials(name || '?')}</span>;
+}
+
+/** Filter chips. The selected one sits on a white pill that slides to it. */
+export function Chips({ items, value, onChange, label: aria }) {
+  const wrap = useRef(null);
+  const [glide, setGlide] = useState(null);
+  useLayoutEffect(() => {
+    const el = wrap.current?.querySelector('[aria-pressed="true"]');
+    if (el) setGlide({ x: el.offsetLeft, w: el.offsetWidth });
+  }, [value, items]);
   return (
-    <div className="empty">
-      <p className="empty__title">{title}</p>
-      {children && <p>{children}</p>}
+    <div className="chips" ref={wrap} role="group" aria-label={aria}>
+      {glide && <span className="chip-glide" style={{ transform: `translateX(${glide.x}px)`, width: glide.w }} />}
+      {items.map((item) => (
+        <button key={item.value} type="button" className="chip" aria-pressed={item.value === value} onClick={() => onChange(item.value)}>
+          {item.label}
+          {item.count != null && <span className="count">{item.count}</span>}
+        </button>
+      ))}
     </div>
   );
 }
 
-export function Toasts({ items }) {
+export function Empty({ icon = 'inbox', title, children, action }) {
   return (
-    <div className="toasts" aria-live="polite">
-      {items.map((t) => (
-        <div key={t.id} className={`toast toast--${t.tone}`}>
-          <Icon name={t.tone === 'ok' ? 'check' : 'alert'} size={16} />
-          {t.text}
-        </div>
+    <div className="empty">
+      <span className="empty-icon">
+        <Icon name={icon} size={24} />
+      </span>
+      <h3>{title}</h3>
+      {children && <p>{children}</p>}
+      {action}
+    </div>
+  );
+}
+
+export function ErrorNote({ error, onRetry }) {
+  if (!error) return null;
+  return (
+    <div className="alert" role="alert">
+      <span>{error.message || String(error)}</span>
+      {onRetry && (
+        <Button size="sm" variant="danger" icon="refresh" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function Skeleton({ rows = 4, height = 18 }) {
+  return (
+    <div className="stack" style={{ padding: 16 }} aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="skeleton" style={{ height, width: `${92 - ((i * 17) % 35)}%` }} />
       ))}
     </div>
+  );
+}
+
+export function Facts({ items }) {
+  return (
+    <dl className="facts">
+      {items
+        .filter((item) => item && item[1] !== undefined && item[1] !== null && item[1] !== '')
+        .map(([term, value]) => (
+          <div key={term}>
+            <dt>{term}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
+
+/**
+ * Confirmation for actions that change something for a customer or move money.
+ * `reason` adds a text box; `reasonRequired` blocks confirming without one.
+ */
+export function Confirm({ open, title, children, confirmLabel, tone = 'primary', reason, reasonLabel = 'Reason', reasonRequired, onConfirm, onClose }) {
+  const ref = useRef(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      setText('');
+      setError(null);
+      dialog.showModal();
+    }
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+  async function confirm() {
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm(text.trim());
+      onClose();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog ref={ref} className="dialog" onClose={onClose} onCancel={(e) => busy && e.preventDefault()}>
+      <div className="dialog-body">
+        <h2>{title}</h2>
+        {children && <div className="muted">{children}</div>}
+        {reason && (
+          <Field label={reasonLabel}>
+            <textarea className="textarea" value={text} onChange={(e) => setText(e.target.value)} maxLength={500} autoFocus />
+          </Field>
+        )}
+        <ErrorNote error={error} />
+      </div>
+      <div className="dialog-actions">
+        <Button variant="quiet" onClick={onClose} disabled={busy}>
+          Cancel
+        </Button>
+        <Button variant={tone} busy={busy} disabled={reasonRequired && !text.trim()} onClick={confirm}>
+          {confirmLabel}
+        </Button>
+      </div>
+    </dialog>
+  );
+}
+
+const ToastContext = createContext(() => {});
+export const useToast = () => useContext(ToastContext);
+
+export function ToastProvider({ children }) {
+  const [toasts, setToasts] = useState([]);
+  const toast = useCallback((text, tone = 'ok') => {
+    const id = Math.random().toString(36).slice(2);
+    setToasts((t) => [...t, { id, text, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
+  }, []);
+  return (
+    <ToastContext.Provider value={toast}>
+      {children}
+      <div className="toasts" role="status" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={cx('toast', t.tone === 'error' && 'error')}>
+            <Icon name={t.tone === 'error' ? 'alert' : 'check'} size={16} />
+            {t.text}
+          </div>
+        ))}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+export function Pager({ page, pageSize, total, onPage }) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  if (total <= pageSize) return null;
+  const from = (page - 1) * pageSize + 1;
+  const to = Math.min(total, page * pageSize);
+  return (
+    <div className="pager">
+      <span>
+        {from}–{to} of {total}
+      </span>
+      <div className="row">
+        <Button size="sm" variant="quiet" icon="chevronLeft" aria-label="Previous page" disabled={page <= 1} onClick={() => onPage(page - 1)} />
+        <span>
+          Page {page} of {pages}
+        </span>
+        <Button size="sm" variant="quiet" icon="chevronRight" aria-label="Next page" disabled={page >= pages} onClick={() => onPage(page + 1)} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The curved purple header at the top of each page, like the mobile app's.
+ * The back button returns to the previous page, or to Overview when there is none.
+ */
+/** Light/dark switch, shown at the top right of every page header. */
+export function ThemeToggle() {
+  const [theme, toggle] = useTheme();
+  const next = theme === 'light' ? 'dark' : 'light';
+  return (
+    <button type="button" className="theme-toggle" onClick={toggle} aria-label={`Switch to ${next} mode`} title={`Switch to ${next} mode`}>
+      <Icon name={theme === 'light' ? 'moon' : 'sun'} size={18} />
+    </button>
+  );
+}
+
+export function Band({ title, sub, actions, back = true }) {
+  const navigate = useNavigate();
+  const goBack = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/'));
+  return (
+    <header className="band">
+      <div className="band-top">
+        {back ? (
+          <button type="button" className="band-back" onClick={goBack}>
+            <Icon name="chevronLeft" size={18} />
+            Back
+          </button>
+        ) : (
+          <span />
+        )}
+        <ThemeToggle />
+      </div>
+      <div className="band-row">
+        <div>
+          <h1>{title}</h1>
+          {sub && <p className="band-sub">{sub}</p>}
+        </div>
+        {actions && <div className="band-actions">{actions}</div>}
+      </div>
+    </header>
   );
 }

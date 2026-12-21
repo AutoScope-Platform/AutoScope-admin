@@ -1,135 +1,64 @@
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { useAuth, IDLE_MINUTES } from '../auth/AuthContext.jsx';
-import * as api from '../auth/authService.js';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { auth } from '../api/admin.js';
+import { useAuth } from '../auth/AuthContext.jsx';
+import { Button, ErrorNote, Field } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
-import { cx } from '../lib/format.js';
-import '../auth/auth.css';
 
-const NOTICES = {
-  timeout: { tone: 'warn', text: `You were signed out after ${IDLE_MINUTES} minutes of inactivity. Sign in again to continue.` },
-  'signed-out': { tone: 'ok', text: 'You have signed out.' },
-  'reset-done': { tone: 'ok', text: 'Password updated. Sign in with your new password.' },
-};
-
-/* ---------- Small pieces ---------- */
-function OtpInput({ value, onChange, disabled, autoFocus, label }) {
+function Code({ value, onChange, disabled }) {
   const refs = useRef([]);
-  // `value` is always a run of digits (0–6 long); box i shows value[i].
-  const digits = Array.from({ length: 6 }, (_, i) => value[i] || '');
-
-  // Focus the first box on open, and again whenever the code is cleared (e.g. after a wrong code)
-  useEffect(() => {
-    if (autoFocus && !value && !disabled) refs.current[0]?.focus();
-  }, [autoFocus, value, disabled]);
-
-  const focusAt = (i) => refs.current[Math.max(0, Math.min(5, i))]?.focus();
-
-  const onKey = (i, e) => {
-    if (e.key === 'Backspace' && !digits[i] && i > 0) {
-      e.preventDefault();
-      onChange(value.slice(0, i - 1) + value.slice(i));
-      focusAt(i - 1);
-    } else if (e.key === 'ArrowLeft') focusAt(i - 1);
-    else if (e.key === 'ArrowRight') focusAt(i + 1);
-  };
-  const onInput = (i, e) => {
-    const d = e.target.value.replace(/\D/g, '');
-    const pos = Math.min(i, value.length); // never leave gaps
-    if (!d) {
-      onChange(value.slice(0, pos) + value.slice(pos + 1));
-      return;
-    }
-    // A single keypress, or several digits from paste or SMS autofill
-    const typed = d.length > 1 && digits[i] && d.startsWith(digits[i]) ? d.slice(1) : d;
-    const merged = (value.slice(0, pos) + typed + value.slice(pos + typed.length)).slice(0, 6);
-    onChange(merged);
-    focusAt(pos + typed.length);
-  };
-  const onPaste = (e) => {
-    const d = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (!d) return;
-    e.preventDefault();
-    onChange(d);
-    refs.current[Math.min(d.length, 5)]?.focus();
-  };
-
+  const digits = value.padEnd(6, ' ').slice(0, 6).split('');
+  function set(i, d) {
+    const next = digits.map((x, j) => (j === i ? d : x)).join('').replace(/ /g, '');
+    onChange(next.slice(0, 6));
+  }
   return (
-    <div className="otp" role="group" aria-label={label}>
-      {digits.map((c, i) => (
+    <div className="otp" role="group" aria-label="Sign-in code">
+      {digits.map((d, i) => (
         <input
           key={i}
-          id={`otp-${i}`}
           ref={(el) => (refs.current[i] = el)}
+          className="input"
           inputMode="numeric"
           autoComplete={i === 0 ? 'one-time-code' : 'off'}
-          maxLength={6}
-          value={c}
-          disabled={disabled}
           aria-label={`Digit ${i + 1}`}
-          onChange={(e) => onInput(i, e)}
-          onKeyDown={(e) => onKey(i, e)}
-          onPaste={onPaste}
-          onFocus={(e) => e.target.select()}
+          value={d.trim()}
+          disabled={disabled}
+          autoFocus={i === 0}
+          onChange={(e) => {
+            const typed = e.target.value.replace(/\D/g, '');
+            if (typed.length > 1) {
+              onChange(typed.slice(0, 6));
+              refs.current[Math.min(typed.length, 5)]?.focus();
+              return;
+            }
+            set(i, typed);
+            if (typed && i < 5) refs.current[i + 1]?.focus();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Backspace' && !d.trim() && i > 0) refs.current[i - 1]?.focus();
+          }}
         />
       ))}
     </div>
   );
 }
 
-function PasswordInput({ id, value, onChange, autoComplete, invalid, label }) {
-  const [show, setShow] = useState(false);
-  return (
-    <span className="pw">
-      <input id={id} className="input" type={show ? 'text' : 'password'} value={value} onChange={(e) => onChange(e.target.value)} autoComplete={autoComplete} aria-invalid={invalid || undefined} aria-label={label} />
-      <button type="button" className="pw__toggle" onClick={() => setShow((s) => !s)} aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show}>
-        {show ? 'Hide' : 'Show'}
-      </button>
-    </span>
-  );
-}
-
-function Alert({ tone = 'bad', children }) {
-  return (
-    <div className={`auth-alert auth-alert--${tone}`} role={tone === 'bad' ? 'alert' : 'status'}>
-      <Icon name={tone === 'ok' ? 'check' : 'alert'} size={16} />
-      <span>{children}</span>
-    </div>
-  );
-}
-
-function Submit({ busy, children }) {
-  return (
-    <button type="submit" className="btn btn--primary auth-submit" disabled={busy} aria-busy={busy}>
-      {busy && <span className="spinner" aria-hidden="true" />}
-      {children}
-    </button>
-  );
-}
-
-function minutesLeft(until) {
-  return Math.max(1, Math.ceil((until - Date.now()) / 60_000));
-}
-
-/* ---------- Page ---------- */
 export default function Login() {
-  const { user, notice, setNotice, completeSignIn } = useAuth();
+  const { user, completeSignIn, notice, setNotice } = useAuth();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const next = params.get('next') || '/';
-
-  const [step, setStep] = useState('credentials');
-  const [email, setEmail] = useState('');
+  const location = useLocation();
+  const [step, setStep] = useState('password');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
   const [remember, setRemember] = useState(false);
   const [challenge, setChallenge] = useState(null);
   const [code, setCode] = useState('');
-  const [newPw, setNewPw] = useState('');
-  const [confirmPw, setConfirmPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [info, setInfo] = useState(null);
   const [resendIn, setResendIn] = useState(0);
-  const [showDemo, setShowDemo] = useState(true);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -137,285 +66,163 @@ export default function Login() {
     return () => clearTimeout(t);
   }, [resendIn]);
 
-  // Submit automatically once all six digits are in
-  useEffect(() => {
-    if (step === 'otp' && code.length === 6 && !busy) onOtp();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code]);
+  if (user) return <Navigate to={location.state?.from || '/'} replace />;
 
-  if (user) return <Navigate to={next} replace />;
+  async function finish(tokens) {
+    const me = await completeSignIn(tokens, remember);
+    if (me) navigate(location.state?.from || '/', { replace: true });
+  }
 
-  const go = (s) => {
-    setError(null);
-    setCode('');
-    setStep(s);
-  };
-
-  const run = async (fn) => {
+  async function submitPassword(e) {
+    e.preventDefault();
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      await fn();
-    } catch (e) {
-      setError(e);
+      const res = await auth.login(identifier.trim(), password, remember);
+      if (res.requires_otp) {
+        setChallenge({ token: res.challenge_token, to: res.otp_sent_to });
+        setStep('code');
+        setResendIn(30);
+      } else if (res.tokens) {
+        await finish(res.tokens);
+      }
+    } catch (err) {
+      setError(err);
     } finally {
       setBusy(false);
     }
-  };
+  }
 
-  const onCredentials = (e) => {
-    e.preventDefault();
-    if (!email.trim() || !password) return setError({ code: 'missing' });
-    run(async () => {
-      const res = await api.signIn(email, password);
-      setNotice(null);
-      setChallenge(res);
-      setResendIn(30);
-      go('otp');
-    });
-  };
-
-  const onOtp = (e) => {
+  async function submitCode(e) {
     e?.preventDefault();
-    if (code.length !== 6) return setError({ code: 'short_code' });
-    run(async () => {
-      try {
-        const res = await api.verifyOtp(challenge.challengeId, code);
-        completeSignIn(res, remember);
-        navigate(next, { replace: true });
-      } catch (err) {
-        setCode(''); // clear the boxes so the admin can type the code again straight away
-        throw err;
-      }
-    });
-  };
-
-  const onResend = () =>
-    run(async () => {
-      await api.resendOtp(challenge.challengeId);
-      setResendIn(30);
+    if (code.length !== 6) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await finish(await auth.verify(challenge.token, code));
+    } catch (err) {
+      setError(err);
       setCode('');
-    });
-
-  const onForgot = (e) => {
-    e.preventDefault();
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError({ code: 'bad_email' });
-    run(async () => {
-      await api.requestReset(email);
-      setResendIn(30);
-      go('reset');
-    });
-  };
-
-  const rulesMet = api.PASSWORD_RULES.map((r) => ({ ...r, ok: r.test(newPw) }));
-  const onReset = (e) => {
-    e.preventDefault();
-    if (code.length !== 6) return setError({ code: 'short_code' });
-    if (!rulesMet.every((r) => r.ok)) return setError({ code: 'weak' });
-    if (newPw !== confirmPw) return setError({ code: 'mismatch' });
-    run(async () => {
-      await api.resetPassword(email, code, newPw);
-      setPassword('');
-      setNewPw('');
-      setConfirmPw('');
-      setNotice('reset-done');
-      go('credentials');
-    });
-  };
-
-  const errorText = (err) => {
-    if (!err) return null;
-    switch (err.code) {
-      case 'missing':
-        return 'Enter your work email and password.';
-      case 'invalid':
-        return err.remaining <= 2 ? `Email or password is incorrect. ${err.remaining} attempt${err.remaining === 1 ? '' : 's'} left before the account is locked for ${api.LOCK_MINUTES} minutes.` : 'Email or password is incorrect.';
-      case 'locked':
-        return `Too many failed attempts. Try again in ${minutesLeft(err.until)} minute${minutesLeft(err.until) === 1 ? '' : 's'}, or reset your password.`;
-      case 'disabled':
-        return 'This admin account has been disabled. Ask a super admin to restore access.';
-      case 'bad_code':
-        return 'That code is not right. Check the latest SMS and try again.';
-      case 'expired':
-        return 'This code has expired. Go back and sign in again to get a new one.';
-      case 'short_code':
-        return 'Enter all 6 digits of the code.';
-      case 'bad_email':
-        return 'Enter a valid email address.';
-      case 'weak':
-        return 'Choose a password that meets every rule below.';
-      case 'mismatch':
-        return 'The two passwords do not match.';
-      default:
-        return 'Something went wrong on our side. Try again in a moment.';
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  const n = notice && NOTICES[notice];
+  async function resend() {
+    setError(null);
+    try {
+      await auth.resend(challenge.token);
+      setInfo('We sent a new code.');
+      setResendIn(30);
+    } catch (err) {
+      setError(err);
+    }
+  }
+
+  async function forgot() {
+    if (!identifier.trim()) {
+      setError({ message: 'Type your work email first, then choose “Forgot password”.' });
+      return;
+    }
+    setError(null);
+    try {
+      await auth.forgot(identifier.trim());
+      setInfo('If that account exists, we’ve sent a reset code to it. Reset your password in the AutoScope app, then sign in here.');
+    } catch (err) {
+      setError(err);
+    }
+  }
 
   return (
-    <div className="auth">
-      <aside className="auth__brand">
-        <div className="auth__logo">
-          <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
-            <path d="M5 22a11 11 0 0 1 22 0" fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" />
-            <path d="M16 22l5.5-6.5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-            <circle cx="16" cy="22" r="2.4" fill="currentColor" />
-          </svg>
-          AutoScope
+    <div className="signin">
+      <section className="signin-field">
+        <div className="brand" style={{ color: '#fff', position: 'relative', zIndex: 1 }}>
+          <span className="brand-mark" style={{ background: 'rgba(255,255,255,0.16)', boxShadow: 'none' }}>
+            <Icon name="car" size={20} />
+          </span>
+          <span className="brand-name">
+            AutoScope
+            <small style={{ color: 'rgba(255,255,255,0.75)' }}>Admin</small>
+          </span>
         </div>
-        <div className="auth__pitch">
-          <h1>Admin console</h1>
-          <p>Verify providers, review listings, settle disputes and run payouts for the AutoScope marketplace.</p>
+        <div>
+          <h1>
+            Keep the marketplace <em>safe</em> and the money moving.
+          </h1>
+          <p>Verify providers, review listings, settle disputes and run payouts for AutoScope.</p>
         </div>
-        <p className="auth__legal">
-          <Icon name="shield" size={16} />
-          For AutoScope staff only. Every sign-in is recorded in the audit log.
-        </p>
-      </aside>
+        <p className="signin-foot">For AutoScope staff only. Every sign-in is recorded in the audit log.</p>
+      </section>
 
-      <main className="auth__main">
-        <div className="auth__card">
-          {step === 'credentials' && (
-            <form onSubmit={onCredentials} noValidate>
+      <section className="signin-panel">
+        {step === 'password' ? (
+          <form className="signin-form" onSubmit={submitPassword}>
+            <div>
               <h2>Sign in</h2>
-              <p className="auth__lead">Use your AutoScope work account.</p>
-              {n && !error && <Alert tone={n.tone}>{n.text}</Alert>}
-              {error && <Alert>{errorText(error)}</Alert>}
-              <label className="field" htmlFor="login-email">
-                <span className="field__label">Work email</span>
-                <input id="login-email" className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@autoscope.ng" aria-invalid={error?.code === 'invalid' || error?.code === 'missing' || undefined} />
-              </label>
-              <div className="field">
-                <span className="field__row">
-                  <label className="field__label" htmlFor="login-password">Password</label>
-                  <button type="button" className="text-btn" onClick={() => go('forgot')}>Forgot password?</button>
-                </span>
-                <PasswordInput id="login-password" value={password} onChange={setPassword} autoComplete="current-password" invalid={error?.code === 'invalid'} />
-              </div>
-              <label className="remember" htmlFor="login-remember">
-                <input id="login-remember" type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                Keep me signed in on this device
-              </label>
-              <Submit busy={busy}>Sign in</Submit>
-            </form>
-          )}
-
-          {step === 'otp' && (
-            <form onSubmit={onOtp} noValidate>
-              <button type="button" className="back-link" onClick={() => go('credentials')}>
-                <Icon name="chevronLeft" size={16} /> Use a different account
-              </button>
-              <h2>Enter your code</h2>
-              <p className="auth__lead">
-                We sent a 6-digit code by SMS to <strong>{challenge?.sentTo}</strong>. It expires in {api.OTP_TTL_SECONDS / 60} minutes.
-              </p>
-              {error && <Alert>{errorText(error)}</Alert>}
-              <OtpInput value={code} onChange={setCode} disabled={busy} autoFocus label="Sign-in code" />
-              <Submit busy={busy}>Verify and sign in</Submit>
-              <p className="auth__aside">
-                Didn't get it?{' '}
-                {resendIn > 0 ? (
-                  <span className="muted">Resend in {resendIn}s</span>
-                ) : (
-                  <button type="button" className="text-btn" onClick={onResend} disabled={busy}>
-                    Resend code
-                  </button>
-                )}
-              </p>
-            </form>
-          )}
-
-          {step === 'forgot' && (
-            <form onSubmit={onForgot} noValidate>
-              <button type="button" className="back-link" onClick={() => go('credentials')}>
-                <Icon name="chevronLeft" size={16} /> Back to sign in
-              </button>
-              <h2>Reset your password</h2>
-              <p className="auth__lead">Enter your work email. If it belongs to an admin account, we'll send a reset code to the phone on that account.</p>
-              {error && <Alert>{errorText(error)}</Alert>}
-              <label className="field" htmlFor="forgot-email">
-                <span className="field__label">Work email</span>
-                <input id="forgot-email" className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@autoscope.ng" autoFocus />
-              </label>
-              <Submit busy={busy}>Send reset code</Submit>
-            </form>
-          )}
-
-          {step === 'reset' && (
-            <form onSubmit={onReset} noValidate>
-              <button type="button" className="back-link" onClick={() => go('forgot')}>
-                <Icon name="chevronLeft" size={16} /> Change email
-              </button>
-              <h2>Choose a new password</h2>
-              <p className="auth__lead">
-                If <strong>{email.trim()}</strong> has an admin account, a code is on its way by SMS.
-              </p>
-              {error && <Alert>{errorText(error)}</Alert>}
-              <div className="field">
-                <span className="field__label">Reset code</span>
-                <OtpInput value={code} onChange={setCode} disabled={busy} autoFocus label="Reset code" />
-              </div>
-              <div className="field">
-                <label className="field__label" htmlFor="reset-new">New password</label>
-                <PasswordInput id="reset-new" value={newPw} onChange={setNewPw} autoComplete="new-password" invalid={error?.code === 'weak'} />
-                <ul className="rules">
-                  {rulesMet.map((r) => (
-                    <li key={r.id} className={cx(r.ok && 'is-ok')}>
-                      <Icon name={r.ok ? 'check' : 'x'} size={13} strokeWidth={2.4} />
-                      {r.label}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div className="field">
-                <label className="field__label" htmlFor="reset-confirm">Confirm new password</label>
-                <PasswordInput id="reset-confirm" value={confirmPw} onChange={setConfirmPw} autoComplete="new-password" invalid={error?.code === 'mismatch'} />
-              </div>
-              <Submit busy={busy}>Update password</Submit>
-              <p className="auth__aside">
-                {resendIn > 0 ? (
-                  <span className="muted">Resend code in {resendIn}s</span>
-                ) : (
-                  <button type="button" className="text-btn" onClick={() => run(async () => { await api.requestReset(email); setResendIn(30); })}>
-                    Resend code
-                  </button>
-                )}
-              </p>
-            </form>
-          )}
-        </div>
-
-        <section className="demo" aria-label="Demo accounts">
-          <button type="button" className="demo__toggle" onClick={() => setShowDemo((s) => !s)} aria-expanded={showDemo}>
-            Demo accounts {showDemo ? '(hide)' : '(show)'}
-          </button>
-          {showDemo && (
-            <div className="demo__body">
-              <p>
-                Password <code>{api.DEMO_PASSWORD}</code>, SMS code <code>{api.DEMO_OTP}</code>. Pick an account to fill in the email:
-              </p>
-              <ul>
-                {api.DEMO_ACCOUNTS.map((a) => (
-                  <li key={a.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmail(a.email);
-                        setPassword(api.DEMO_PASSWORD);
-                        go('credentials');
-                      }}
-                    >
-                      <strong>{a.name}</strong>
-                      <span>{a.disabled ? 'Disabled account' : api.ADMIN_ROLES[a.role].label}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <p className="muted">Use your AutoScope staff account.</p>
             </div>
-          )}
-        </section>
-      </main>
+            {notice && <div className="note info">{notice}</div>}
+            {info && <div className="note success">{info}</div>}
+            <ErrorNote error={error} />
+            <Field label="Email or phone">
+              <input className="input" type="text" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} required autoFocus />
+            </Field>
+            <Field label="Password">
+              <div style={{ position: 'relative' }}>
+                <input
+                  className="input"
+                  type={show ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  aria-label="Password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  style={{ paddingRight: 70 }}
+                />
+                <button type="button" className="btn btn-quiet btn-sm" style={{ position: 'absolute', right: 5, top: 5 }} onClick={() => setShow((v) => !v)} aria-label={show ? "Hide password" : "Show password"}>
+                  {show ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </Field>
+            <div className="spread">
+              <label className="check">
+                <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                Keep me signed in on this computer
+              </label>
+              <button type="button" className="btn btn-quiet btn-sm" onClick={forgot}>
+                Forgot password?
+              </button>
+            </div>
+            <Button variant="primary" type="submit" busy={busy} disabled={!identifier || !password}>
+              Continue
+            </Button>
+          </form>
+        ) : (
+          <form className="signin-form" onSubmit={submitCode}>
+            <div>
+              <h2>Enter your code</h2>
+              <p className="muted">
+                We sent a 6-digit code to <strong>{challenge?.to || 'your phone or email'}</strong>.
+              </p>
+            </div>
+            {info && <div className="note success">{info}</div>}
+            <ErrorNote error={error} />
+            <Code value={code} onChange={setCode} disabled={busy} />
+            <Button variant="primary" type="submit" busy={busy} disabled={code.length !== 6}>
+              Verify and sign in
+            </Button>
+            <div className="spread">
+              <button type="button" className="btn btn-quiet btn-sm" onClick={() => { setStep('password'); setCode(''); setError(null); setInfo(null); }}>
+                Use a different account
+              </button>
+              <button type="button" className="btn btn-quiet btn-sm" disabled={resendIn > 0} onClick={resend}>
+                {resendIn > 0 ? `Send a new code in ${resendIn}s` : 'Send a new code'}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
     </div>
   );
 }

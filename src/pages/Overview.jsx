@@ -1,193 +1,229 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useMemo } from 'react';
-import { useQueues, useStore } from '../data/store.jsx';
+import { overview } from '../api/admin.js';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { activeUsersDaily, CATEGORIES, gmvWeekly, liveJobs, platformTotals } from '../data/mock.js';
-import { AreaLine, CATEGORY_COLORS, Legend, ShareBars, StackedBars } from '../components/charts.jsx';
-import { Badge, Panel } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
-import { ago, cx, moneyShort, num, pct } from '../lib/format.js';
+import { SalesByCategory, SalesPerDay } from '../components/SalesCharts.jsx';
+import { Chips, Empty, ErrorNote, Skeleton, ThemeToggle } from '../components/ui.jsx';
+import { useCounts, waiting } from '../lib/counts.jsx';
+import { ago, kobo, koboShort, num } from '../lib/format.js';
+import { useLoad } from '../lib/useLoad.js';
 
-const KEYS = Object.entries(CATEGORIES).map(([key, label]) => ({ key, label, color: CATEGORY_COLORS[key] }));
-
-function Lamp({ to, count, label, note, level }) {
-  return (
-    <Link to={to} className={cx('lamp', `lamp--${level}`)}>
-      <span className="lamp__light" aria-hidden="true" />
-      <span className="lamp__count">{count}</span>
-      <span className="lamp__label">{label}</span>
-      <span className="lamp__note">{note}</span>
-    </Link>
-  );
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-function Delta({ value }) {
-  const up = value >= 0;
-  return (
-    <span className={cx('delta', up ? 'delta--up' : 'delta--down')}>
-      <Icon name={up ? 'arrowUp' : 'arrowDown'} size={12} strokeWidth={2.4} />
-      {pct(Math.abs(value))}
-    </span>
-  );
-}
+/** Each queue that needs a person, where it leads, and what one item means. */
+const WORK = [
+  { key: 'sos', label: 'SOS tows without help', icon: 'siren', to: '/inbox?type=sos', alarm: true },
+  { key: 'disputes_open', label: 'Disputes to settle', icon: 'scale', to: '/inbox?type=dispute' },
+  { key: 'kyc_pending', label: 'Providers to verify', icon: 'shield', to: '/inbox?type=kyc' },
+  { key: 'listings_pending', label: 'Listings to review', icon: 'tag', to: '/inbox?type=listing' },
+  { key: 'reports_open', label: 'Reports to look at', icon: 'flag', to: '/inbox?type=report' },
+  { key: 'flagged_users', label: 'Accounts with risk flags', icon: 'alert', to: '/risk' },
+];
 
 export default function Overview() {
-  const q = useQueues();
-  const { auditLog, userById, commissionRates } = useStore();
-  const { user, can } = useAuth();
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const lamps = [
-    { to: '/verification', count: q.kyc, label: 'Providers awaiting verification', note: q.kycFlagged ? `${q.kycFlagged} flagged by ID check` : 'All passed ID check', level: q.kycFlagged ? 'alert' : q.kyc ? 'warn' : 'off' },
-    { to: '/listings', count: q.listings, label: 'Listings to review', note: q.listingsFlagged ? `${q.listingsFlagged} with fraud signals` : 'No fraud signals', level: q.listingsFlagged ? 'alert' : q.listings ? 'warn' : 'off' },
-    { to: '/disputes', count: q.disputes, label: 'Open disputes', note: q.disputesHigh ? `${q.disputesHigh} high value or urgent` : 'None urgent', level: q.disputesHigh ? 'alert' : q.disputes ? 'warn' : 'off' },
-    { to: '/reports', count: q.reports, label: 'Reported content', note: 'Listings, reviews and accounts', level: q.reports ? 'warn' : 'off' },
-    { to: '/finance', count: q.payouts, label: 'Payouts due Friday', note: q.payoutsHeld ? `${q.payoutsHeld} on hold` : 'None on hold', level: q.payoutsHeld ? 'warn' : 'off' },
-  ].filter((l) => can(l.to));
-
-  const last = gmvWeekly[gmvWeekly.length - 1];
-  const prev = gmvWeekly[gmvWeekly.length - 2];
-  const gmvDelta = ((last.total - prev.total) / prev.total) * 100;
-  const dau = activeUsersDaily[activeUsersDaily.length - 1].value;
-  const dauWeekAgo = activeUsersDaily[activeUsersDaily.length - 8].value;
-
-  const chartData = gmvWeekly.map((w) => {
-    const d = new Date(w.week);
-    return { ...w, label: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), tooltipLabel: `Week ending ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}` };
-  });
-
-  const share = useMemo(() => {
-    const totals = Object.keys(CATEGORIES).map((key) => {
-      const value = gmvWeekly.slice(-4).reduce((s, w) => s + w[key], 0);
-      return { key, value };
-    });
-    return totals
-      .sort((a, b) => b.value - a.value)
-      .map(({ key, value }) => ({
-        key,
-        value,
-        label: CATEGORIES[key],
-        color: CATEGORY_COLORS[key],
-        extra: <span>{commissionRates[key].rate}% fee, about {moneyShort((value * commissionRates[key].rate) / 100)} revenue</span>,
-      }));
-  }, [commissionRates]);
-
-  const revenue4w = share.reduce((s, c) => s + (c.value * commissionRates[c.key].rate) / 100, 0);
+  const { user, isSuper } = useAuth();
+  const { counts } = useCounts();
+  const [days, setDays] = useState(30);
+  const { data: o, error, loading, reload } = useLoad(() => overview(days), [days]);
+  const total = waiting(counts);
+  const firstName = (user.full_name || '').split(' ')[0];
+  const queue = counts ? { ...counts.overview?.queues, sos: counts.sos } : null;
 
   return (
-    <div className="stack">
-      <section className="overview-head">
-        <div>
-          <h1>{greeting}, {user.name.split(' ')[0]}</h1>
-          <p>{lamps.every((l) => l.count === 0) ? 'Every queue is clear.' : 'Here is what needs a decision today.'}</p>
+    <>
+      <section className="hero">
+        <div className="hero-row">
+          <div>
+            <h1>
+              {greeting()}, {firstName}
+            </h1>
+            <p>
+              {total == null ? (
+                'Checking what needs you…'
+              ) : total === 0 ? (
+                'Nothing is waiting for a decision. Everything is up to date.'
+              ) : (
+                <>
+                  <strong>{num(total)}</strong> {total === 1 ? 'case is' : 'cases are'} waiting for a decision
+                  {counts?.sos > 0 && (
+                    <>
+                      , including <strong>{counts.sos} SOS</strong>
+                    </>
+                  )}
+                  .
+                </>
+              )}
+            </p>
+          </div>
+          <div className="hero-actions">
+            <Link className="btn btn-primary" to="/inbox">
+              Open the inbox
+              <Icon name="chevronRight" size={18} />
+            </Link>
+            <ThemeToggle />
+          </div>
         </div>
       </section>
 
-      <section className="lamps" aria-label="Queues needing attention" style={{ '--lamps': lamps.length }}>
-        {lamps.map((l) => (
-          <Lamp key={l.to} {...l} />
-        ))}
-      </section>
+      <div className="page">
+        <div className="spread">
+          <h2 className="section-title" style={{ margin: 0 }}>The marketplace</h2>
+          <Chips
+            label="Period"
+            value={days}
+            onChange={setDays}
+            items={[{ value: 7, label: '7 days' }, { value: 30, label: '30 days' }, { value: 90, label: '90 days' }]}
+          />
+        </div>
+        <ErrorNote error={error} onRetry={reload} />
+        <div className="pane">
+          {loading && !o ? (
+            <Skeleton rows={2} height={44} />
+          ) : o ? (
+            <dl className="figures" style={{ margin: 0 }}>
+              <div className="figure">
+                <dt>Users</dt>
+                <dd>
+                  {num(o.users.total)}
+                  <small>{num(o.users.new)} joined in {days} days</small>
+                </dd>
+              </div>
+              <div className="figure">
+                <dt>Live listings</dt>
+                <dd>
+                  {num(o.listings_live)}
+                  <small>{num(o.queues.listings_pending)} waiting for review</small>
+                </dd>
+              </div>
+              <div className="figure">
+                <dt>Paid orders</dt>
+                <dd>
+                  {num(o.orders_paid)}
+                  <small>in {days} days</small>
+                </dd>
+              </div>
+              <div className="figure">
+                <dt>Suspended accounts</dt>
+                <dd>
+                  {num(o.users.suspended)}
+                  <small>{num(o.open_sos)} open SOS right now</small>
+                </dd>
+              </div>
+            </dl>
+          ) : null}
+        </div>
 
-      <div className="grid grid--main">
-        <Panel
-          title="Gross merchandise value"
-          description="Weekly, last 12 weeks"
-          actions={<Legend keys={KEYS} />}
-          className="span-2"
-        >
-          <div className="figures">
-            <div>
-              <span className="figures__label">This week</span>
-              <span className="figures__value">{moneyShort(last.total)}</span>
-              <Delta value={gmvDelta} />
+        {isSuper && o && (
+          <>
+            <div className="pane">
+              <dl className="figures" style={{ margin: 0 }}>
+                <div className="figure">
+                  <dt>Sales</dt>
+                  <dd>
+                    {kobo(o.gmv_minor)}
+                    <small>in {days} days</small>
+                  </dd>
+                </div>
+                <div className="figure">
+                  <dt>Our commission</dt>
+                  <dd>
+                    {kobo(o.commission_minor)}
+                    <small>in {days} days</small>
+                  </dd>
+                </div>
+                <div className="figure">
+                  <dt>Held in escrow</dt>
+                  <dd>
+                    {kobo(o.escrow_held_minor)}
+                    <small>right now</small>
+                  </dd>
+                </div>
+                <div className="figure">
+                  <dt>All-time sales</dt>
+                  <dd>
+                    {koboShort(o.gmv_all_time_minor)}
+                    <small>since launch</small>
+                  </dd>
+                </div>
+              </dl>
             </div>
-            <div>
-              <span className="figures__label">Platform revenue, 4 weeks</span>
-              <span className="figures__value">{moneyShort(revenue4w)}</span>
-            </div>
-            <div>
-              <span className="figures__label">Transactions, 30 days</span>
-              <span className="figures__value">{num(platformTotals.transactions30d)}</span>
-            </div>
-            <div>
-              <span className="figures__label">Core uptime</span>
-              <span className="figures__value">{platformTotals.uptime}%</span>
-              <span className="figures__hint">Target 99.5%</span>
-            </div>
-          </div>
-          <StackedBars data={chartData} keys={KEYS} />
-        </Panel>
+          </>
+        )}
 
-        <Panel title="Category performance" description="Share of GMV, last 4 weeks">
-          <ShareBars items={share} />
-        </Panel>
-      </div>
-
-      <div className="grid grid--three">
-        <Panel title="Daily active users" description="Last 30 days">
-          <div className="figures figures--tight">
-            <div>
-              <span className="figures__value">{num(dau)}</span>
-              <Delta value={((dau - dauWeekAgo) / dauWeekAgo) * 100} />
-              <span className="figures__hint">vs same day last week</span>
+        <div className="overview-grid">
+          <section className="pane">
+            <div className="pane-head">
+              <h2>Waiting for a decision</h2>
             </div>
-          </div>
-          <AreaLine data={activeUsersDaily} label="Daily active users, last 30 days" />
-          <div className="mini-stats">
-            <span>
-              <strong>{num(platformTotals.registeredUsers)}</strong> registered
-            </span>
-            <span>
-              <strong>{num(platformTotals.verifiedProviders)}</strong> verified providers
-            </span>
-          </div>
-        </Panel>
+            {!queue ? (
+              <Skeleton rows={6} height={30} />
+            ) : (
+              <ul className="work-list">
+                {WORK.map((w) => {
+                  const n = queue[w.key] || 0;
+                  return (
+                    <li key={w.key}>
+                      <Link to={w.to} className={n === 0 ? 'work-row quiet' : 'work-row'}>
+                        <span className={w.alarm && n > 0 ? 'queue-icon alarm' : 'queue-icon'}>
+                          <Icon name={w.icon} size={17} />
+                        </span>
+                        <span className="work-label">{w.label}</span>
+                        <span className="work-count">{n === 0 ? 'None' : num(n)}</span>
+                        <Icon name="chevronRight" size={16} />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
 
-        <Panel title="Live haulage jobs" description="Towing and haulage in progress" flush actions={<Link className="link" to="/activity?kind=haulage">All jobs</Link>}>
-          <ul className="feed">
-            {liveJobs.map((j) => (
-              <li key={j.id} className="feed__item">
-                <span className={cx('feed__icon', j.sos && 'feed__icon--sos')}>
-                  <Icon name="truck" size={16} />
-                </span>
-                <span className="feed__body">
-                  <span className="feed__title">
-                    {j.sos && <span className="sos">SOS</span>}
-                    {j.pickup}
-                  </span>
-                  <span className="feed__meta">
-                    {(userById(j.providerId)?.businessName) || 'Provider'} for {userById(j.buyerId)?.name}
-                  </span>
-                </span>
-                <span className="feed__aside">
-                  <Badge status={j.status} />
-                  <span className="feed__eta">{j.eta ? `ETA ${j.eta} min` : 'Finding driver'}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-
-        <Panel title="Recent admin actions" flush actions={can('/audit') && <Link className="link" to="/audit">Audit log</Link>}>
-          <ul className="feed">
-            {auditLog
-              .filter((e) => e.kind === 'admin')
-              .slice(0, 6)
-              .map((e) => (
-                <li key={e.id} className="feed__item">
-                  <span className="feed__body">
-                    <span className="feed__title">{e.action}</span>
-                    <span className="feed__meta">
-                      {e.actor}, {e.target}
+          <section className="pane">
+            <div className="pane-head">
+              <h2>Recent staff actions</h2>
+              <Link to="/audit" className="btn btn-quiet btn-sm">
+                Audit log
+              </Link>
+            </div>
+            {loading && !o ? (
+              <Skeleton rows={6} height={22} />
+            ) : !o?.recent_actions?.length ? (
+              <Empty icon="log" title="No staff actions yet">Approvals, suspensions and payouts show up here.</Empty>
+            ) : (
+              <ul className="activity">
+                {o.recent_actions.slice(0, 8).map((a, i) => (
+                  <li key={i}>
+                    <span className="activity-text">
+                      <b>{a.actor || 'System'}</b> {a.action.charAt(0).toLowerCase() + a.action.slice(1)}
+                      {a.target && <span className="muted"> · {a.target}</span>}
                     </span>
-                  </span>
-                  <span className="feed__aside feed__time">{ago(e.at)}</span>
-                </li>
-              ))}
-          </ul>
-        </Panel>
+                    <span className="faint">{ago(a.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        {isSuper && o && (
+          <>
+            <div className="overview-grid">
+              <section className="pane pane-pad">
+                <h3 className="card-title">Sales per day</h3>
+                <SalesPerDay series={o.gmv_series || []} />
+              </section>
+              <section className="pane pane-pad">
+                <h3 className="card-title">Sales by category</h3>
+                <SalesByCategory byCategory={o.gmv_by_category} />
+              </section>
+            </div>
+          </>
+        )}
       </div>
-    </div>
+    </>
   );
 }

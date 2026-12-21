@@ -1,66 +1,107 @@
-import { useMemo, useState } from 'react';
-import { useStore } from '../data/store.jsx';
-import DataTable from '../components/DataTable.jsx';
-import { Badge, Button, PageHeader, Panel, SearchField, Tabs, Toolbar } from '../components/ui.jsx';
+import { useEffect, useState } from 'react';
+import { audit } from '../api/admin.js';
+import { useAuth } from '../auth/AuthContext.jsx';
+import Icon from '../components/Icon.jsx';
+import { Band, Button, Chips, Empty, ErrorNote, Pager, Skeleton, Tag, useToast } from '../components/ui.jsx';
 import { dateTime } from '../lib/format.js';
+import { useLoad } from '../lib/useLoad.js';
 
-function toCsv(rows) {
-  const head = ['id', 'time', 'type', 'actor', 'action', 'target', 'ip'];
-  const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
-  return [head.join(','), ...rows.map((r) => [r.id, r.at, r.kind, r.actor, r.action, r.target, r.ip].map(esc).join(','))].join('\n');
-}
+const PAGE = 25;
 
 export default function AuditLog() {
-  const { auditLog } = useStore();
-  const [kind, setKind] = useState('all');
+  const { isSuper } = useAuth();
+  const toast = useToast();
+  const [category, setCategory] = useState('');
+  const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [page, setPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+  useEffect(() => setPage(1), [category, query, from, to]);
+  const filters = { category, q: query, date_from: from, date_to: to };
+  const { data, error, loading, reload } = useLoad(
+    () => audit.list({ ...filters, page, page_size: PAGE }),
+    [category, query, from, to, page],
+  );
 
-  const rows = useMemo(() => {
-    const q = query.toLowerCase();
-    return auditLog.filter((e) => (kind === 'all' || e.kind === kind) && (!q || `${e.actor} ${e.action} ${e.target} ${e.ip}`.toLowerCase().includes(q)));
-  }, [auditLog, kind, query]);
-
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `autoscope-audit-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      await audit.exportCsv(filters);
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
-    <div className="stack">
-      <PageHeader title="Audit log" description="Sign-ins, security changes and every admin decision, kept for compliance." actions={<Button icon="arrowDown" onClick={download}>Export CSV</Button>} />
-      <Panel flush>
-        <Toolbar>
-          <Tabs
-            value={kind}
-            onChange={setKind}
-            options={[
-              { value: 'all', label: 'All events' },
-              { value: 'admin', label: 'Admin actions' },
-              { value: 'auth', label: 'Authentication' },
-            ]}
-          />
-          <div className="toolbar__right">
-            <SearchField value={query} onChange={setQuery} placeholder="Actor, action, target or IP" />
+    <>
+      <Band
+        title="Audit log"
+        sub="Every sign-in and every staff action, newest first. Entries can’t be edited or deleted."
+        actions={isSuper && <Button variant="secondary" icon="download" busy={exporting} onClick={exportCsv}>Download CSV</Button>}
+      />
+      <div className="page">
+        <div className="pane">
+          <div className="toolbar">
+            <Chips
+              label="Kind"
+              value={category}
+              onChange={setCategory}
+              items={[{ value: '', label: 'Everything' }, { value: 'admin', label: 'Staff actions' }, { value: 'auth', label: 'Sign-ins' }]}
+            />
+            <label className="search">
+              <Icon name="search" size={17} />
+              <span className="sr-only">Search the log</span>
+              <input className="input" placeholder="Person, action or item" value={q} onChange={(e) => setQ(e.target.value)} />
+            </label>
+            <input className="input" type="date" style={{ width: 'auto' }} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
+            <input className="input" type="date" style={{ width: 'auto' }} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
           </div>
-        </Toolbar>
-        <DataTable
-          rows={rows}
-          pageSize={20}
-          empty={{ title: 'No events match' }}
-          columns={[
-            { key: 'at', header: 'Time', render: (e) => dateTime(e.at), sort: (e) => e.at, width: 150 },
-            { key: 'kind', header: 'Type', render: (e) => <Badge tone={e.kind === 'admin' ? 'info' : 'neutral'} status={e.kind}>{e.kind === 'admin' ? 'Admin' : 'Auth'}</Badge> },
-            { key: 'actor', header: 'Actor', sort: (e) => e.actor },
-            { key: 'action', header: 'Action', render: (e) => <strong className="weight-500">{e.action}</strong> },
-            { key: 'target', header: 'Target', render: (e) => <span className="mono-id">{e.target}</span> },
-            { key: 'ip', header: 'IP address', render: (e) => <span className="num muted">{e.ip}</span> },
-          ]}
-        />
-      </Panel>
-    </div>
+          {error && <div style={{ padding: 16 }}><ErrorNote error={error} onRetry={reload} /></div>}
+          {loading && !data ? (
+            <Skeleton rows={10} height={26} />
+          ) : data?.items.length === 0 ? (
+            <Empty icon="log" title="Nothing matches">Try a wider date range or clear the search.</Empty>
+          ) : data ? (
+            <>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>When</th>
+                      <th>Who</th>
+                      <th>What</th>
+                      <th>On</th>
+                      <th>Kind</th>
+                      <th>IP address</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.items.map((e) => (
+                      <tr key={e.id}>
+                        <td className="cell-sub" style={{ whiteSpace: 'nowrap' }}>{dateTime(e.created_at)}</td>
+                        <td className="cell-main">{e.actor_name || 'System'}</td>
+                        <td>{e.action}</td>
+                        <td className="muted">{e.target || '—'}</td>
+                        <td><Tag tone={e.category === 'auth' ? 'plain' : 'brand'}>{e.category === 'auth' ? 'Sign-in' : 'Staff'}</Tag></td>
+                        <td className="cell-sub">{e.ip_address || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pager page={page} pageSize={PAGE} total={data.total} onPage={setPage} />
+            </>
+          ) : null}
+        </div>
+      </div>
+    </>
   );
 }

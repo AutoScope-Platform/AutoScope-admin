@@ -1,159 +1,180 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { useStore } from '../data/store.jsx';
-import { ROLES } from '../data/mock.js';
-import DataTable from '../components/DataTable.jsx';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { users } from '../api/admin.js';
+import { useAuth } from '../auth/AuthContext.jsx';
 import Icon from '../components/Icon.jsx';
-import { Avatar, Badge, Button, Details, Empty, Field, Panel } from '../components/ui.jsx';
-import { ago, date, dateTime, money } from '../lib/format.js';
-
-const SUSPEND_REASONS = ['Fraudulent listings', 'Repeated abusive behaviour', 'Off-platform payment requests', 'Chargeback abuse', 'Impersonation'];
+import { Avatar, Band, Button, Confirm, Empty, ErrorNote, Facts, Skeleton, Tag, label, useToast } from '../components/ui.jsx';
+import { ago, dateTime } from '../lib/format.js';
+import { useLoad } from '../lib/useLoad.js';
 
 export default function UserDetail() {
   const { id } = useParams();
-  const { userById, activity, listings, auditLog, setUserStatus, toast } = useStore();
-  const user = userById(id);
-  const [suspending, setSuspending] = useState(false);
-  const [reason, setReason] = useState(SUSPEND_REASONS[0]);
+  const { isSuper, user: me } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const { data: u, error, loading, reload, setData } = useLoad(() => users.get(id), [id]);
+  const [ask, setAsk] = useState(null);
 
-  if (!user) {
-    return (
-      <Empty title="User not found">
-        <Link className="link" to="/users">Back to users</Link>
-      </Empty>
-    );
-  }
-
-  const tx = activity.filter((a) => a.buyerId === id || a.providerId === id);
-  const own = listings.filter((l) => l.sellerId === id);
-  const spend = tx.filter((a) => a.buyerId === id && a.escrow !== 'refunded').reduce((s, a) => s + a.amount, 0);
-  const earned = tx.filter((a) => a.providerId === id && a.escrow === 'released').reduce((s, a) => s + a.amount, 0);
-  const events = auditLog.filter((e) => e.actor === user.name || e.target === id).slice(0, 8);
-
-  const suspend = () => {
-    setUserStatus(id, 'suspended', reason);
-    toast(`${user.businessName || user.name} suspended. Their listings are hidden.`, 'warn');
-    setSuspending(false);
-  };
-  const reinstate = () => {
-    setUserStatus(id, 'active');
-    toast(`${user.businessName || user.name} reinstated.`);
-  };
+  const name = u ? u.business_name || u.full_name : 'User';
+  const isStaff = u?.roles.some((r) => r === 'admin' || r === 'support');
+  const isMe = u?.id === me.id;
 
   return (
-    <div className="stack">
-      <Link to="/users" className="back-link">
-        <Icon name="chevronLeft" size={16} /> Users
-      </Link>
+    <>
+      <Band
+        title={name}
+        sub={u ? `${u.ref} · ${u.roles.map(label).join(', ') || 'No role yet'}` : ' '}
+      />
+      <div className="page">
+        <ErrorNote error={error} onRetry={reload} />
+        {loading && !u ? (
+          <div className="pane"><Skeleton rows={6} /></div>
+        ) : !u ? (
+          !error && <div className="pane"><Empty title="Account not found" /></div>
+        ) : (
+          <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 1.6fr) minmax(0, 1fr)' }}>
+            <section className="pane">
+              <div className="case-head">
+                <Avatar name={name} size="lg" />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <h2>{u.full_name}</h2>
+                  {u.business_name && <div className="muted">{u.business_name}</div>}
+                  <div className="row" style={{ marginTop: 8 }}>
+                    <Tag value={u.status}>Account {u.status}</Tag>
+                    <Tag value={u.kyc_status}>Verification {label(u.kyc_status).toLowerCase()}</Tag>
+                    {isStaff && <Tag tone="brand">{u.roles.includes('admin') ? 'Super admin' : 'Support'}</Tag>}
+                  </div>
+                </div>
+              </div>
+              <div className="case-body">
+                <Facts
+                  items={[
+                    ['Email', u.email || 'Not given'],
+                    ['Phone', u.phone || 'Not given'],
+                    ['City', u.city || 'Not given'],
+                    ['Joined', dateTime(u.created_at)],
+                    ['Last seen', u.last_active_at ? ago(u.last_active_at) : 'Never'],
+                    ['Two-step sign-in', u.two_factor_enabled ? 'On' : 'Off'],
+                  ]}
+                />
+              </div>
+            </section>
 
-      <section className="profile">
-        <Avatar name={user.businessName || user.name} size={64} />
-        <div className="profile__main">
-          <h1>{user.businessName || user.name}</h1>
-          <p>
-            {user.businessName && <>{user.name}, </>}
-            {user.roles.map((r) => ROLES[r]).join(' and ')} in {user.city}
-          </p>
-          <div className="profile__badges">
-            <Badge status={user.status} />
-            {user.kycStatus !== 'not_required' && <Badge status={user.kycStatus}>{`KYC ${user.kycStatus}`}</Badge>}
-            {user.rating && <span className="rating">★ {user.rating} ({user.reviewCount})</span>}
+            <section className="pane pane-pad stack" style={{ alignContent: 'start' }}>
+              <h2 style={{ fontSize: 17 }}>Account actions</h2>
+              {isMe ? (
+                <p className="muted">This is your own account. Another Super admin has to change it.</p>
+              ) : (
+                <>
+                  {u.status === 'suspended' ? (
+                    <Button variant="primary" onClick={() => setAsk('reactivate')}>Reactivate account</Button>
+                  ) : (
+                    <Button variant="danger" onClick={() => setAsk('suspend')}>Suspend account</Button>
+                  )}
+                  {isSuper && !isStaff && (
+                    <>
+                      <Button onClick={() => setAsk('support')}>Make Support staff</Button>
+                      <Button onClick={() => setAsk('admin')}>Make Super admin</Button>
+                    </>
+                  )}
+                  {isSuper && isStaff && !u.roles.includes('admin') && (
+                    <Button onClick={() => setAsk('admin')}>Make Super admin</Button>
+                  )}
+                  {isSuper && isStaff && (
+                    <Button onClick={() => setAsk('unstaff')}>Remove staff access</Button>
+                  )}
+                  {isSuper && (
+                    <Button variant="quiet" onClick={() => setAsk('remove')} disabled={isStaff} title={isStaff ? 'Remove their staff access first' : undefined}>
+                      Remove account for good
+                    </Button>
+                  )}
+                  <p className="faint">Suspending signs them out and hides their listings until you reactivate them.</p>
+                </>
+              )}
+            </section>
           </div>
-        </div>
-        <div className="profile__actions">
-          {user.status === 'active' ? (
-            !suspending && <Button variant="danger" onClick={() => setSuspending(true)}>Suspend account</Button>
-          ) : (
-            <Button variant="primary" onClick={reinstate}>Reinstate account</Button>
-          )}
-        </div>
-      </section>
-
-      {suspending && (
-        <Panel className="suspend-panel">
-          <Field label="Why are you suspending this account?" hint="The user is signed out, their listings are hidden and open escrow is frozen.">
-            <select className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
-              {SUSPEND_REASONS.map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </select>
-          </Field>
-          <div className="row-actions">
-            <Button variant="ghost" onClick={() => setSuspending(false)}>Cancel</Button>
-            <Button variant="danger" onClick={suspend}>Suspend account</Button>
-          </div>
-        </Panel>
-      )}
-
-      <div className="grid grid--side">
-        <Panel title="Account">
-          <Details
-            items={[
-              ['User ID', user.id],
-              ['Email', user.email],
-              ['Phone', user.phone],
-              ['Joined', date(user.joinedAt)],
-              ['Last active', ago(user.lastActive)],
-              ['Two-factor', user.twoFactor ? 'On' : 'Off'],
-              user.vehicles > 0 && ['Vehicles in garage', user.vehicles],
-              ['Total spent', money(spend)],
-              user.primaryRole !== 'owner' && ['Paid out', money(earned)],
-            ]}
-          />
-        </Panel>
-
-        <div className="stack">
-          <Panel title="Orders, bookings and jobs" flush>
-            <DataTable
-              pageSize={6}
-              rows={tx}
-              empty={{ title: 'No transactions yet' }}
-              columns={[
-                { key: 'id', header: 'Reference', render: (a) => <span className="mono-id">{a.id}</span> },
-                { key: 'kind', header: 'Type', render: (a) => a.kindLabel },
-                { key: 'side', header: 'Side', render: (a) => (a.buyerId === id ? 'Buyer' : 'Provider') },
-                { key: 'amount', header: 'Amount', align: 'right', render: (a) => <span className="num">{money(a.amount)}</span> },
-                { key: 'status', header: 'Status', render: (a) => <Badge status={a.status} /> },
-                { key: 'at', header: 'Date', render: (a) => date(a.createdAt) },
-              ]}
-            />
-          </Panel>
-
-          {own.length > 0 && (
-            <Panel title="Listings" flush>
-              <DataTable
-                pageSize={5}
-                rows={own}
-                columns={[
-                  { key: 'title', header: 'Title', render: (l) => <strong>{l.title}</strong> },
-                  { key: 'price', header: 'Price', align: 'right', render: (l) => <span className="num">{money(l.price)}</span> },
-                  { key: 'status', header: 'Status', render: (l) => <Badge status={l.status} /> },
-                ]}
-              />
-            </Panel>
-          )}
-
-          <Panel title="Security events" description="Sign-ins and admin actions on this account" flush>
-            {events.length ? (
-              <ul className="feed">
-                {events.map((e) => (
-                  <li key={e.id} className="feed__item">
-                    <span className="feed__body">
-                      <span className="feed__title">{e.action}</span>
-                      <span className="feed__meta">
-                        {e.actor === user.name ? e.target : `By ${e.actor}`}, IP {e.ip}
-                      </span>
-                    </span>
-                    <span className="feed__aside feed__time">{dateTime(e.at)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <Empty title="No events in the last 30 days" />
-            )}
-          </Panel>
-        </div>
+        )}
       </div>
-    </div>
+
+      {u && (
+        <>
+          <Confirm
+            open={ask === 'suspend'}
+            title={`Suspend ${name}?`}
+            confirmLabel="Suspend"
+            tone="danger"
+            reason
+            reasonRequired
+            reasonLabel="Reason (recorded in the audit log)"
+            onClose={() => setAsk(null)}
+            onConfirm={async (reason) => {
+              setData(await users.suspend(u.id, reason));
+              toast(`${name} is suspended.`);
+            }}
+          >
+            They’re signed out everywhere and their listings are hidden.
+          </Confirm>
+          <Confirm
+            open={ask === 'reactivate'}
+            title={`Reactivate ${name}?`}
+            confirmLabel="Reactivate"
+            onClose={() => setAsk(null)}
+            onConfirm={async () => {
+              setData(await users.reactivate(u.id));
+              toast(`${name} can use AutoScope again.`);
+            }}
+          />
+          <Confirm
+            open={ask === 'support' || ask === 'admin'}
+            title={`Make ${u.full_name} ${ask === 'admin' ? 'a Super admin' : 'Support staff'}?`}
+            confirmLabel="Give access"
+            onClose={() => setAsk(null)}
+            onConfirm={async () => {
+              setData(await users.makeStaff(u.id, ask));
+              toast(`${u.full_name} can now sign in to the console.`);
+            }}
+          >
+            {ask === 'admin'
+              ? 'Super admins can do everything here, including money settings, payouts and giving others access.'
+              : 'Support staff can work the inbox, users, orders, announcements and the audit log, but not money.'}{' '}
+            Two-step sign-in is switched on for them.
+          </Confirm>
+          <Confirm
+            open={ask === 'unstaff'}
+            title={`Remove ${u.full_name}’s staff access?`}
+            confirmLabel="Remove access"
+            tone="danger"
+            onClose={() => setAsk(null)}
+            onConfirm={async () => {
+              let next = u;
+              for (const role of u.roles.filter((r) => r === 'admin' || r === 'support')) {
+                next = await users.removeStaff(u.id, role);
+              }
+              setData(next);
+              toast(`${u.full_name} can no longer sign in to the console.`);
+            }}
+          >
+            They can’t use this console from their next click. Their AutoScope account itself stays as it is, and you can give access back later.
+          </Confirm>
+          <Confirm
+            open={ask === 'remove'}
+            title={`Remove ${name} for good?`}
+            confirmLabel="Remove account"
+            tone="danger"
+            reason
+            reasonRequired
+            reasonLabel="Which rule did they break?"
+            onClose={() => setAsk(null)}
+            onConfirm={async (reason) => {
+              await users.remove(u.id, reason);
+              toast(`${name} was removed.`);
+              navigate('/users');
+            }}
+          >
+            Their personal details are wiped, they’re signed out and their listings come down. Order records are kept. This can’t be undone.
+          </Confirm>
+        </>
+      )}
+    </>
   );
 }

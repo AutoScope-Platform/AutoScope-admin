@@ -1,162 +1,173 @@
 import { useState } from 'react';
-import { useStore } from '../data/store.jsx';
-import { ROLES } from '../data/mock.js';
-import { Badge, Button, Field, PageHeader, Panel } from '../components/ui.jsx';
-import { cx, dateTime, num } from '../lib/format.js';
+import { announcements } from '../api/admin.js';
+import { Band, Button, Confirm, Empty, ErrorNote, Field, Pager, Skeleton, Tag, label, useToast } from '../components/ui.jsx';
+import { dateTime, num } from '../lib/format.js';
+import { useLoad } from '../lib/useLoad.js';
 
-const CITIES = ['All cities', 'Lagos', 'Abuja', 'Port Harcourt', 'Ibadan', 'Kano', 'Enugu', 'Benin City', 'Warri'];
-const AUDIENCES = { all: 'All users', providers: 'All providers', ...Object.fromEntries(Object.entries(ROLES).map(([k, v]) => [k, `${v}s`])) };
+const AUDIENCE = ['vehicle_owner', 'dealer', 'parts_provider', 'mechanic', 'haulage_provider', 'insurer'];
 const CHANNELS = [
-  { key: 'push', label: 'Push notification' },
-  { key: 'sms', label: 'SMS' },
-  { key: 'email', label: 'Email' },
+  ['push', 'App notification'],
+  ['email', 'Email'],
+  ['sms', 'Text message'],
 ];
-// Rough audience sizes for the estimate shown before sending
-const SIZE = { all: 48215, providers: 1836, owner: 46379, dealer: 214, parts: 702, mechanic: 611, haulage: 188, insurer: 121 };
+const BLANK = { title: '', body: '', roles: [], city: '', channels: ['push'], when: 'now', send_at: '' };
+const PAGE = 15;
 
-let seq = 32;
-const blank = { title: '', body: '', audience: 'all', city: 'All cities', channels: ['push'], when: 'now', sendAt: '' };
+function toggle(list, value) {
+  return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+}
 
 export default function Announcements() {
-  const { announcements, addAnnouncement, toast } = useStore();
-  const [form, setForm] = useState(blank);
-  const [touched, setTouched] = useState(false);
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-
-  const reach = Math.round(SIZE[form.audience] * (form.city === 'All cities' ? 1 : 0.18));
-  const errors = {
-    title: !form.title.trim() && 'Add a title',
-    body: !form.body.trim() && 'Add a message',
-    channels: !form.channels.length && 'Pick at least one channel',
-    sendAt: form.when === 'later' && !form.sendAt && 'Choose a date and time',
-  };
-  const valid = !Object.values(errors).some(Boolean);
-  const smsOver = form.channels.includes('sms') && form.body.length > 160;
-
-  const submit = (status) => {
-    setTouched(true);
-    if (status !== 'draft' && !valid) return;
-    if (status === 'draft' && !form.title.trim()) return;
-    const item = {
-      id: `ANN-0${seq++}`,
-      title: form.title.trim(),
-      body: form.body.trim(),
-      audience: `${AUDIENCES[form.audience]}${form.city === 'All cities' ? '' : ` in ${form.city}`}`,
-      channels: form.channels,
-      status,
-      sendAt: status === 'sent' ? new Date().toISOString() : status === 'scheduled' ? new Date(form.sendAt).toISOString() : null,
-      reach: status === 'sent' ? reach : 0,
-    };
-    addAnnouncement(item);
-    toast(status === 'sent' ? `Sent to about ${num(reach)} people.` : status === 'scheduled' ? `Scheduled for ${dateTime(item.sendAt)}.` : 'Draft saved.');
-    setForm(blank);
-    setTouched(false);
-  };
-
-  const toggleChannel = (key) => set('channels', form.channels.includes(key) ? form.channels.filter((c) => c !== key) : [...form.channels, key]);
+  const toast = useToast();
+  const [page, setPage] = useState(1);
+  const { data, error, loading, reload } = useLoad(() => announcements.list({ page, page_size: PAGE }), [page]);
+  const [form, setForm] = useState(BLANK);
+  const [confirm, setConfirm] = useState(false);
+  const [cancel, setCancel] = useState(null);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const ready = form.title.trim() && form.body.trim() && form.channels.length && (form.when === 'now' || form.send_at);
+  const audience = form.roles.length ? form.roles.map(label).join(', ') : 'everyone';
 
   return (
-    <div className="stack">
-      <PageHeader title="Announcements" description="Platform-wide messages and promotions by push, SMS and email." />
-      <div className="grid grid--compose">
-        <Panel title="New announcement">
-          <div className="form-stack">
+    <>
+      <Band title="Announcements" sub="Tell customers and providers about changes, outages or offers." />
+      <div className="page">
+        <div className="grid-2" style={{ gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.3fr)', alignItems: 'start' }}>
+          <form className="pane pane-pad stack" onSubmit={(e) => { e.preventDefault(); if (ready) setConfirm(true); }}>
+            <h2 style={{ fontSize: 17 }}>New announcement</h2>
             <Field label="Title">
-              <input className="input" value={form.title} maxLength={65} onChange={(e) => set('title', e.target.value)} placeholder="e.g. Free towing for SOS requests this weekend" aria-invalid={touched && !!errors.title} />
-              {touched && errors.title && <span className="field__error">{errors.title}</span>}
+              <input className="input" maxLength={120} value={form.title} onChange={set('title')} />
             </Field>
-            <Field label="Message" hint={form.channels.includes('sms') ? `${form.body.length}/160 characters for SMS` : `${form.body.length} characters`}>
-              <textarea className="input" rows={4} value={form.body} onChange={(e) => set('body', e.target.value)} placeholder="What should people know or do?" aria-invalid={touched && !!errors.body} />
-              {touched && errors.body && <span className="field__error">{errors.body}</span>}
-              {smsOver && <span className="field__error">SMS will be split into {Math.ceil(form.body.length / 153)} messages.</span>}
+            <Field label="Message">
+              <textarea className="textarea" maxLength={1000} value={form.body} onChange={set('body')} style={{ minHeight: 120 }} />
             </Field>
-            <div className="form-grid">
-              <Field label="Audience">
-                <select className="input" value={form.audience} onChange={(e) => set('audience', e.target.value)}>
-                  {Object.entries(AUDIENCES).map(([k, v]) => (
-                    <option key={k} value={k}>{v}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Location">
-                <select className="input" value={form.city} onChange={(e) => set('city', e.target.value)}>
-                  {CITIES.map((c) => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <fieldset className="checks">
-              <legend>Channels</legend>
-              {CHANNELS.map((c) => (
-                <label key={c.key} className={cx('check', form.channels.includes(c.key) && 'is-active')}>
-                  <input type="checkbox" checked={form.channels.includes(c.key)} onChange={() => toggleChannel(c.key)} />
-                  {c.label}
-                </label>
-              ))}
-              {touched && errors.channels && <span className="field__error">{errors.channels}</span>}
-            </fieldset>
-            <fieldset className="checks">
-              <legend>When</legend>
-              <label className={cx('check', form.when === 'now' && 'is-active')}>
-                <input type="radio" name="when" checked={form.when === 'now'} onChange={() => set('when', 'now')} />
-                Send now
-              </label>
-              <label className={cx('check', form.when === 'later' && 'is-active')}>
-                <input type="radio" name="when" checked={form.when === 'later'} onChange={() => set('when', 'later')} />
-                Schedule
-              </label>
-              {form.when === 'later' && <input className="input input--auto" type="datetime-local" value={form.sendAt} onChange={(e) => set('sendAt', e.target.value)} aria-label="Send at" />}
-              {touched && errors.sendAt && <span className="field__error">{errors.sendAt}</span>}
-            </fieldset>
-          </div>
-          <div className="compose-foot">
-            <span className="muted small">Estimated reach: about {num(reach)} people</span>
-            <div className="row-actions">
-              <Button variant="ghost" onClick={() => submit('draft')}>Save draft</Button>
-              <Button variant="primary" icon="send" onClick={() => submit(form.when === 'now' ? 'sent' : 'scheduled')}>
-                {form.when === 'now' ? 'Send announcement' : 'Schedule announcement'}
-              </Button>
-            </div>
-          </div>
-        </Panel>
-
-        <div className="phone" aria-label="Push notification preview">
-          <div className="phone__screen">
-            <span className="phone__clock">09:41</span>
-            <div className="push">
-              <div className="push__app">
-                <span className="push__icon" />
-                AutoScope <span>now</span>
+            <div className="field">
+              <span>Who gets it</span>
+              <div className="row" style={{ gap: 6 }}>
+                {AUDIENCE.map((r) => (
+                  <button key={r} type="button" className="chip" style={{ background: form.roles.includes(r) ? 'var(--orange-soft)' : 'var(--field)', color: form.roles.includes(r) ? 'var(--orange-text)' : undefined }} aria-pressed={form.roles.includes(r)} onClick={() => setForm({ ...form, roles: toggle(form.roles, r) })}>
+                    {label(r)}
+                  </button>
+                ))}
               </div>
-              <strong>{form.title || 'Your title appears here'}</strong>
-              <p>{form.body || 'And the message underneath, cut off after two lines on most phones.'}</p>
+              <small className="faint">Pick none to send it to everyone.</small>
             </div>
-          </div>
+            <Field label="Only people in this city (optional)">
+              <input className="input" maxLength={80} placeholder="e.g. Lagos" value={form.city} onChange={set('city')} />
+            </Field>
+            <div className="field">
+              <span>Send as</span>
+              <div className="row">
+                {CHANNELS.map(([v, l]) => (
+                  <label key={v} className="check">
+                    <input type="checkbox" checked={form.channels.includes(v)} onChange={() => setForm({ ...form, channels: toggle(form.channels, v) })} />
+                    {l}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="field">
+              <span>When</span>
+              <div className="row">
+                <label className="check">
+                  <input type="radio" name="when" checked={form.when === 'now'} onChange={() => setForm({ ...form, when: 'now' })} />
+                  Right away
+                </label>
+                <label className="check">
+                  <input type="radio" name="when" checked={form.when === 'later'} onChange={() => setForm({ ...form, when: 'later' })} />
+                  Later
+                </label>
+              </div>
+              {form.when === 'later' && <input className="input" type="datetime-local" value={form.send_at} onChange={set('send_at')} aria-label="Send at" />}
+            </div>
+            <Button variant="primary" type="submit" icon="send" disabled={!ready}>
+              {form.when === 'now' ? 'Send announcement' : 'Schedule announcement'}
+            </Button>
+          </form>
+
+          <section className="pane">
+            <div className="pane-head">
+              <h2>Sent and scheduled</h2>
+            </div>
+            {error && <div style={{ padding: 16 }}><ErrorNote error={error} onRetry={reload} /></div>}
+            {loading && !data ? (
+              <Skeleton rows={5} height={40} />
+            ) : data?.items.length === 0 ? (
+              <Empty icon="megaphone" title="No announcements yet">What you send appears here with how many people it reached.</Empty>
+            ) : data ? (
+              <>
+                <ul className="queue-list" style={{ padding: 0 }}>
+                  {data.items.map((a) => (
+                    <li key={a.id} style={{ padding: '14px 20px', boxShadow: 'inset 0 -1px 0 var(--line)' }}>
+                      <div className="spread">
+                        <span className="cell-main">{a.title}</span>
+                        <Tag value={a.status} />
+                      </div>
+                      <p className="muted" style={{ margin: '4px 0 6px', maxWidth: '70ch' }}>{a.body}</p>
+                      <div className="spread faint">
+                        <span>
+                          {a.roles.length ? a.roles.map(label).join(', ') : 'Everyone'}
+                          {a.city ? ` in ${a.city}` : ''} · {a.channels.map((c) => CHANNELS.find(([v]) => v === c)?.[1] || c).join(', ')}
+                        </span>
+                        <span>
+                          {a.status === 'sent'
+                            ? `Reached ${num(a.recipients_count || 0)} · ${dateTime(a.sent_at)}`
+                            : a.status === 'scheduled'
+                              ? `Goes out ${dateTime(a.send_at)}`
+                              : `Cancelled`}
+                        </span>
+                      </div>
+                      {a.status === 'scheduled' && (
+                        <Button size="sm" variant="quiet" style={{ marginTop: 6 }} onClick={() => setCancel(a)}>
+                          Cancel it
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <Pager page={page} pageSize={PAGE} total={data.total} onPage={setPage} />
+              </>
+            ) : null}
+          </section>
         </div>
       </div>
-
-      <Panel title="History" flush>
-        <ul className="ann-list">
-          {announcements.map((a) => (
-            <li key={a.id}>
-              <div>
-                <strong>{a.title}</strong>
-                <p>{a.body}</p>
-                <small className="muted">
-                  {a.audience}, by {a.channels.join(', ')}
-                </small>
-              </div>
-              <div className="ann-list__aside">
-                <Badge status={a.status} />
-                <small className="muted">
-                  {a.status === 'sent' ? `${dateTime(a.sendAt)}, ${num(a.reach)} reached` : a.status === 'scheduled' ? `Sends ${dateTime(a.sendAt)}` : 'Not sent'}
-                </small>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </Panel>
-    </div>
+      <Confirm
+        open={confirm}
+        title={form.when === 'now' ? 'Send this now?' : 'Schedule this?'}
+        confirmLabel={form.when === 'now' ? 'Send' : 'Schedule'}
+        onClose={() => setConfirm(false)}
+        onConfirm={async () => {
+          await announcements.create({
+            title: form.title.trim(),
+            body: form.body.trim(),
+            roles: form.roles,
+            city: form.city.trim() || null,
+            channels: form.channels,
+            send_at: form.when === 'later' ? new Date(form.send_at).toISOString() : null,
+          });
+          setForm(BLANK);
+          toast(form.when === 'now' ? 'Announcement is going out.' : 'Announcement scheduled.');
+          setPage(1);
+          reload();
+        }}
+      >
+        “{form.title}” goes to {audience}
+        {form.city.trim() ? ` in ${form.city.trim()}` : ''}. Messages that have gone out can’t be taken back.
+      </Confirm>
+      <Confirm
+        open={Boolean(cancel)}
+        title="Cancel this announcement?"
+        confirmLabel="Cancel announcement"
+        tone="danger"
+        onClose={() => setCancel(null)}
+        onConfirm={async () => {
+          await announcements.cancel(cancel.id);
+          toast('Announcement cancelled.');
+          reload();
+        }}
+      >
+        “{cancel?.title}” won’t be sent.
+      </Confirm>
+    </>
   );
 }

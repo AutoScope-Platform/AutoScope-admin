@@ -6,6 +6,10 @@ const naira = new Intl.NumberFormat('en-NG', {
 
 export const money = (n) => naira.format(n);
 
+/** Amounts from the API are in kobo (minor units). */
+export const kobo = (minor) => naira.format((minor || 0) / 100);
+export const koboShort = (minor) => moneyShort((minor || 0) / 100);
+
 /** Compact money for charts and tight spaces: ₦1.2m, ₦840k */
 export function moneyShort(n) {
   const abs = Math.abs(n);
@@ -45,8 +49,9 @@ export function ago(d) {
 }
 
 export const initials = (name) =>
-  name
-    .split(' ')
+  String(name || '?')
+    .trim()
+    .split(/\s+/)
     .map((p) => p[0])
     .slice(0, 2)
     .join('')

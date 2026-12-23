@@ -6,6 +6,7 @@ import Icon from '../components/Icon.jsx';
 import { Avatar, Band, Button, Confirm, Empty, ErrorNote, Facts, Skeleton, Tag, label, useToast } from '../components/ui.jsx';
 import { ago, dateTime } from '../lib/format.js';
 import { useLoad } from '../lib/useLoad.js';
+import BusinessPanel, { BUSINESS_ROLES, PersonOrders } from './BusinessPanel.jsx';
 
 export default function UserDetail() {
   const { id } = useParams();
@@ -94,6 +95,11 @@ export default function UserDetail() {
             </section>
           </div>
         )}
+        {u && (u.roles.some((r) => BUSINESS_ROLES.includes(r)) ? (
+          <BusinessPanel userId={u.id} name={name} onChanged={reload} />
+        ) : !isStaff ? (
+          <div style={{ marginTop: 18 }}><PersonOrders userId={u.id} /></div>
+        ) : null)}
       </div>
 
       {u && (

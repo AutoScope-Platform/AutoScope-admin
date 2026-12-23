@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { transactions } from '../api/admin.js';
 import Icon from '../components/Icon.jsx';
 import { Band, Empty, ErrorNote, Pager, Skeleton, Tag, label } from '../components/ui.jsx';
@@ -17,6 +17,7 @@ const KINDS = [
 const PAGE = 20;
 
 export default function Orders() {
+  const navigate = useNavigate();
   const [kind, setKind] = useState('');
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
@@ -40,7 +41,7 @@ export default function Orders() {
             <label className="search">
               <Icon name="search" size={17} />
               <span className="sr-only">Search by reference</span>
-              <input className="input" placeholder="Reference, e.g. TX-…" value={q} onChange={(e) => setQ(e.target.value)} />
+              <input className="input" placeholder="Reference, e.g. JOB-80056" value={q} onChange={(e) => setQ(e.target.value)} />
             </label>
             <select className="select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">
               {KINDS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -75,9 +76,9 @@ export default function Orders() {
                   </thead>
                   <tbody>
                     {data.items.map((t) => (
-                      <tr key={t.id}>
+                      <tr key={t.id} className="clickable" onClick={() => navigate(`/orders/${t.ref}`)}>
                         <td>
-                          <div className="cell-main">{t.ref}</div>
+                          <Link to={`/orders/${t.ref}`} className="cell-main" onClick={(e) => e.stopPropagation()}>{t.ref}</Link>
                           {t.is_sos && <Tag tone="danger">SOS</Tag>}
                         </td>
                         <td>{KINDS.find(([v]) => v === t.kind)?.[1] || label(t.kind)}</td>
@@ -87,11 +88,11 @@ export default function Orders() {
                         <td className="num">{t.commission_minor ? kobo(t.commission_minor) : '—'}</td>
                         <td className="cell-sub">{dateTime(t.created_at)}</td>
                         <td className="cell-sub">
-                          <Link to={`/users/${t.customer_id}`}>Customer</Link>
+                          <Link to={`/users/${t.customer_id}`} onClick={(e) => e.stopPropagation()}>Customer</Link>
                           {t.provider_id && (
                             <>
                               {' · '}
-                              <Link to={`/users/${t.provider_id}`}>Provider</Link>
+                              <Link to={`/users/${t.provider_id}`} onClick={(e) => e.stopPropagation()}>Provider</Link>
                             </>
                           )}
                         </td>

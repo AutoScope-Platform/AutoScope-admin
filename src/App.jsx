@@ -6,9 +6,11 @@ import { CountsProvider } from './lib/counts.jsx';
 import Announcements from './pages/Announcements.jsx';
 import AuditLog from './pages/AuditLog.jsx';
 import Inbox from './pages/Inbox.jsx';
+import ListingDetail from './pages/ListingDetail.jsx';
 import Listings from './pages/Listings.jsx';
 import Login from './pages/Login.jsx';
 import Money from './pages/Money.jsx';
+import OrderDetail from './pages/OrderDetail.jsx';
 import Orders from './pages/Orders.jsx';
 import UserDetail from './pages/UserDetail.jsx';
 import Overview from './pages/Overview.jsx';
@@ -18,11 +20,13 @@ const PAGES = [
   { path: '/', element: <Overview /> },
   { path: '/inbox', element: <Inbox /> },
   { path: '/listings', element: <Listings /> },
+  { path: '/listings/:id', element: <ListingDetail /> },
   { path: '/risk', element: <RiskFlagsPage /> },
   { path: '/staff', element: <StaffPage /> },
   { path: '/users', element: <Users /> },
   { path: '/users/:id', element: <UserDetail /> },
   { path: '/orders', element: <Orders /> },
+  { path: '/orders/:ref', element: <OrderDetail /> },
   { path: '/money', element: <Money /> },
   { path: '/announcements', element: <Announcements /> },
   { path: '/audit', element: <AuditLog /> },

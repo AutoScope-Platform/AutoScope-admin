@@ -13,6 +13,7 @@ const ACCOUNTS = [
   ['suspended', 'Suspended'],
   ['verification_pending', 'Waiting for verification'],
   ['verification_rejected', 'Verification rejected'],
+  ['verification_not_submitted', 'Setup not finished (no documents)'],
 ];
 const PAGE = 20;
 

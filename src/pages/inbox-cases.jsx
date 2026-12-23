@@ -2,9 +2,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { disputes, kyc, listings, reports } from '../api/admin.js';
+import { Documents } from '../components/Documents.jsx';
 import Icon from '../components/Icon.jsx';
 import { Button, Confirm, ErrorNote, Facts, Field, Skeleton, Tag, label } from '../components/ui.jsx';
 import { dateTime, kobo } from '../lib/format.js';
+import { fileUrl } from '../lib/files.js';
 import { useLoad } from '../lib/useLoad.js';
 
 function Head({ icon, kind, title, tags, alarm }) {
@@ -63,25 +65,9 @@ export function KycCase({ item, onDone }) {
             )}
             <div className="case-section">
             <h3>Documents</h3>
-              {k.documents.length === 0 ? (
-                <p className="muted">No documents uploaded.</p>
-              ) : (
-                <div className="docs">
-                  {k.documents.map((d) => (
-                    <a key={d.id} className="doc" href={d.url} target="_blank" rel="noreferrer">
-                      <Icon name="document" />
-                      <span>
-                        {label(d.doc_type)}
-                        <br />
-                        <small className="faint">{d.filename}</small>
-                      </span>
-                      <Icon name="external" size={15} />
-                    </a>
-                  ))}
-                </div>
-              )}
+              <Documents docs={k.documents} />
             </div>
-            <Link to={`/users/${raw.user_id}`}>Open their account</Link>
+            <Link to={`/users/${raw.user_id}`}>See their full business profile, bank and listings</Link>
           </>
         ) : null}
       </div>
@@ -144,8 +130,8 @@ export function ListingCase({ item, onDone }) {
         {l.images?.length > 0 && (
           <div className="photos">
             {l.images.map((img, i) => (
-              <a key={img.url} href={img.url} target="_blank" rel="noreferrer">
-                <img src={img.url} alt={`Photo ${i + 1} of ${l.title}`} loading="lazy" />
+              <a key={img.url} href={fileUrl(img.url)} target="_blank" rel="noreferrer">
+                <img src={fileUrl(img.thumb_url || img.url)} alt={`Photo ${i + 1} of ${l.title}`} loading="lazy" />
               </a>
             ))}
           </div>

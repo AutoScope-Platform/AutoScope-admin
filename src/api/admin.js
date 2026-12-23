@@ -25,6 +25,8 @@ export const kyc = {
 
 export const listings = {
   list: (query) => api.get('/admin/listings', query),
+  get: (listing) => api.get(`/admin/listings/${id(listing)}`),
+  reinstate: (listing) => api.post(`/admin/listings/${id(listing)}/reinstate`),
   decide: (listing, approve, reason) =>
     api.post(`/admin/listings/${id(listing)}/decision`, { approve, reason: reason || null }),
   suspend: (listing, reason) => api.post(`/admin/listings/${id(listing)}/suspend`, { reason }),
@@ -47,6 +49,7 @@ export const sos = () => api.get('/admin/haulage/sos');
 export const users = {
   list: (query) => api.get('/admin/users', query),
   get: (user) => api.get(`/admin/users/${id(user)}`),
+  business: (user) => api.get(`/admin/users/${id(user)}/business`),
   suspend: (user, reason) => api.post(`/admin/users/${id(user)}/suspend`, { reason: reason || null }),
   reactivate: (user) => api.post(`/admin/users/${id(user)}/reactivate`, { reason: null }),
   makeStaff: (user, role) => api.post(`/admin/users/${id(user)}/staff-role/${id(role)}`),
@@ -56,6 +59,7 @@ export const users = {
 };
 
 export const transactions = (query) => api.get('/admin/transactions', query);
+export const transaction = (reference) => api.get(`/admin/transactions/${id(reference)}`);
 
 export const finance = {
   commissions: () => api.get('/admin/finance/commissions'),

@@ -49,7 +49,14 @@ const TONES = {
   not_required: 'plain', not_submitted: 'plain',
 };
 
-export const label = (value) => (value ? String(value).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : '');
+const ACRONYMS = /\b(nin|cac|id|vin|sku|sos|kyc|bvn|rc|km)\b/gi;
+export const label = (value) =>
+  value
+    ? String(value)
+        .replace(/_/g, ' ')
+        .replace(/^./, (c) => c.toUpperCase())
+        .replace(ACRONYMS, (w) => (w.toLowerCase() === 'km' ? 'km' : w.toUpperCase()))
+    : '';
 
 export function Tag({ tone, children, value }) {
   const t = tone || TONES[value] || 'plain';

@@ -50,6 +50,12 @@ export const users = {
   list: (query) => api.get('/admin/users', query),
   get: (user) => api.get(`/admin/users/${id(user)}`),
   business: (user) => api.get(`/admin/users/${id(user)}/business`),
+  setLogo: (user, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.put(`/admin/users/${id(user)}/logo`, form);
+  },
+  removeLogo: (user) => api.del(`/admin/users/${id(user)}/logo`),
   suspend: (user, reason) => api.post(`/admin/users/${id(user)}/suspend`, { reason: reason || null }),
   reactivate: (user) => api.post(`/admin/users/${id(user)}/reactivate`, { reason: null }),
   makeStaff: (user, role) => api.post(`/admin/users/${id(user)}/staff-role/${id(role)}`),

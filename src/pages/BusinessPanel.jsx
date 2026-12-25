@@ -11,6 +11,61 @@ import { useLoad } from '../lib/useLoad.js';
 export const BUSINESS_ROLES = ['dealer', 'parts_provider', 'mechanic', 'haulage_provider', 'insurer'];
 const LISTING_TYPE = { vehicle: 'Car', part: 'Part', mechanic_service: 'Service', insurance_product: 'Insurance' };
 
+const LOGO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/** Change or remove the business picture the app shows on the map, in lists and on the profile. */
+function LogoControls({ userId, hasLogo, usesPhoto, onSaved }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(null);
+  const [askRemove, setAskRemove] = useState(false);
+
+  async function upload(file) {
+    setProblem(null);
+    if (!file) return;
+    if (!LOGO_TYPES.includes(file.type)) return setProblem('Choose a JPG, PNG or WebP picture.');
+    if (file.size > 5 * 1024 * 1024) return setProblem('The picture must be under 5 MB.');
+    setBusy(true);
+    try {
+      await users.setLogo(userId, file);
+      toast('Picture updated. The app shows it on the map and in lists.');
+      onSaved();
+    } catch (e) {
+      setProblem(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <p className="cell-sub" style={{ marginBottom: 8 }}>
+        {hasLogo ? 'Shown in the app on the map, in lists and on their profile.'
+          : usesPhoto ? 'No logo yet, so the app shows their profile photo.'
+          : 'No picture yet, so the app shows their first letter.'}
+      </p>
+      <div className="row">
+        <label className="btn btn-secondary" style={{ cursor: busy ? 'wait' : 'pointer' }}>
+          {busy ? 'Uploading…' : hasLogo ? 'Change picture' : 'Add picture'}
+          <input type="file" accept={LOGO_TYPES.join(',')} hidden disabled={busy}
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void upload(f); }} />
+        </label>
+        {hasLogo && <Button variant="ghost" onClick={() => setAskRemove(true)} disabled={busy}>Remove</Button>}
+      </div>
+      {problem && <div className="note danger" style={{ marginTop: 8 }}>{problem}</div>}
+      <Confirm open={askRemove} title="Remove this picture?" confirmLabel="Remove" tone="danger"
+        onClose={() => setAskRemove(false)}
+        onConfirm={async () => {
+          await users.removeLogo(userId);
+          toast('Picture removed.');
+          onSaved();
+        }}>
+        The app will show their profile photo, or their first letter if they have none.
+      </Confirm>
+    </div>
+  );
+}
+
 export default function BusinessPanel({ userId, name, onChanged }) {
   const toast = useToast();
   const { data: b, error, loading, reload } = useLoad(() => users.business(userId), [userId]);
@@ -67,16 +122,18 @@ export default function BusinessPanel({ userId, name, onChanged }) {
           <section className="pane pane-pad">
             <div className="section-title"><h2>Business</h2></div>
             <div className="row" style={{ flexWrap: 'nowrap', alignItems: 'center', marginBottom: 12 }}>
-              {b.logo_url ? (
-                <a href={fileUrl(b.logo_url)} target="_blank" rel="noreferrer"><img className="logo-box" src={fileUrl(b.logo_url)} alt={`${name} logo`} /></a>
+              {b.photo_url ? (
+                <a href={fileUrl(b.photo_url)} target="_blank" rel="noreferrer"><img className="logo-box" src={fileUrl(b.photo_url)} alt={`${name} picture`} /></a>
               ) : (
-                <span className="logo-box" style={{ display: 'grid', placeItems: 'center' }}><small className="faint">No logo</small></span>
+                <span className="logo-box" style={{ display: 'grid', placeItems: 'center' }}><small className="faint">No picture</small></span>
               )}
               <div>
                 <div className="cell-main">{b.business_name || 'No business name'}</div>
                 <div className="cell-sub">{b.contact_name}{b.city ? ` · ${b.city}` : ''}</div>
               </div>
             </div>
+            <LogoControls userId={userId} hasLogo={Boolean(b.logo_url)} usesPhoto={!b.logo_url && Boolean(b.photo_url)}
+              onSaved={() => { reload(); onChanged?.(); }} />
             <Facts
               items={[
                 ['Verified on', b.verified_at ? date(b.verified_at) : 'Not yet'],
